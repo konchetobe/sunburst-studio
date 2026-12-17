@@ -2,8 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0f0c09" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta
       name="description"
       content="Sunburst Studio — generate campaign images with GPT Image 2.5 Sunburst and animate them with Seedance, running on Cloudflare Workers."
@@ -238,7 +240,16 @@
           This studio is protected by an access key. Enter it to continue — it stays in this browser tab.
         </p>
         <label class="field-label" for="key-input">Access key</label>
-        <input type="password" id="key-input" autocomplete="current-password" placeholder="Your APP_ACCESS_KEY" />
+        <input
+          type="password"
+          id="key-input"
+          autocomplete="current-password"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="go"
+          placeholder="Your APP_ACCESS_KEY"
+        />
         <p class="key-error hidden" id="key-error"></p>
         <div class="key-actions">
           <button type="button" class="ghost-btn" id="key-cancel-btn">Cancel</button>

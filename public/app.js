@@ -263,18 +263,22 @@ function renderHealth() {
   const keyBtn = $("#access-key-btn");
   const health = state.health;
   pill.classList.remove("is-ready", "is-warn", "is-error");
+  let label = "Connecting…";
   if (!health) {
-    text.textContent = "Connecting…";
+    label = "Connecting…";
   } else if (!health.storageReady) {
     pill.classList.add("is-error");
-    text.textContent = "Storage not ready";
+    label = "Storage not ready";
   } else if (!health.configured) {
     pill.classList.add("is-warn");
-    text.textContent = "HF_API_KEY missing";
+    label = "HF_API_KEY missing";
   } else {
     pill.classList.add("is-ready");
-    text.textContent = "Higgsfield connected";
+    label = "Higgsfield connected";
   }
+  text.textContent = label;
+  pill.title = label;
+  pill.setAttribute("aria-label", `Server status: ${label}`);
   if (health?.accessKeyRequired || state.accessKey) keyBtn.classList.remove("hidden");
   else keyBtn.classList.add("hidden");
 }
@@ -581,7 +585,7 @@ function renderSpecials(model) {
 function renderReferencesSection(model) {
   const max = model.special.referenceImages.max ?? 16;
   const refs = state.refs;
-  const zoneText = refs.length ? "Add more reference images" : "Drop images here or click to upload";
+  const zoneText = refs.length ? "Add more reference images" : "Drop images here or tap to upload";
   return `
     <div class="special-block" data-section="references">
       <div class="special-head">
@@ -709,7 +713,7 @@ function renderEnhanceImageSlot(slot, label, required) {
     inner = `
       <span class="slot-placeholder">
         <span data-icon="upload"></span>
-        <span>Click or drop<br />${esc(label.toLowerCase())}</span>
+        <span>Tap or drop<br />${esc(label.toLowerCase())}</span>
       </span>`;
   }
   return `
@@ -751,7 +755,7 @@ function slotDropInner(slot, label, item) {
   return `
     <span class="slot-placeholder">
       <span data-icon="upload"></span>
-      <span>Drop or click to upload${slot === "end" ? "<br />optional" : ""}</span>
+      <span>Tap to upload${slot === "end" ? "<br />optional" : ""}</span>
     </span>`;
 }
 
@@ -1119,6 +1123,7 @@ async function handleSubmit(event) {
     "success",
   );
   if (window.innerWidth <= 1080) {
+    document.activeElement?.blur?.();
     $("#result-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
@@ -1505,7 +1510,7 @@ function renderLibrary() {
             ${libraryMediaMarkup(job)}
             <span class="library-badge"><span data-icon="${job.kind === "video" ? "film" : "image"}"></span> ${job.kind === "video" ? "Video" : "Image"}</span>
             <span class="library-status"><span class="status-pill status-${esc(job.status)}">${esc(STATUS_LABELS[job.status] || job.status)}</span></span>
-            ${canAnimate ? `<button type="button" class="library-animate" data-animate-url="${esc(output.url)}"><span data-icon="spark"></span> Animate this</button>` : ""}
+            ${canAnimate ? `<button type="button" class="library-animate" data-animate-url="${esc(output.url)}"><span data-icon="spark"></span> Animate</button>` : ""}
           </div>
           <div class="library-body">
             <p class="library-title">${esc(job.prompt || model?.label || "Untitled creation")}</p>

@@ -28,6 +28,9 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
   - Auto-archives Higgsfield outputs into your own **R2** bucket before Higgsfield's 7-day retention
     expires, with signed/URL fallback if archiving fails.
   - Library and recent history persisted in **D1**, with image/video filters.
+  - Mobile-first responsive UI: bottom navigation with safe-area insets, 16px form controls (no iOS focus
+    zoom), ≥ 42px touch targets, a 3-column workflow switcher, two-column settings and library grids,
+    and scroll-aware result handling.
   - Optional **webhook** path with Standard Webhooks signature verification, plus a **Cron Trigger**
     reconciler as the always-on fallback when no webhook secret is configured.
   - Optional access-key gate (`APP_ACCESS_KEY`) so a deployed studio URL isn't open to the world.
