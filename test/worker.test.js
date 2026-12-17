@@ -83,15 +83,19 @@ describe("health, auth and catalog", () => {
     assert.equal(wrong.status, 401);
     const good = await callWorker(worker, env, "/api/models");
     assert.equal(good.status, 200);
-    assert.equal(good.json.models.length, 5);
-    assert.equal(good.json.modes.length, 3);
+    assert.equal(good.json.models.length, 97);
+    assert.deepEqual(good.json.categories.map((c) => [c.id, c.count]), [["image", 17], ["video", 80]]);
+    assert.ok(good.json.featured.includes("marketing-studio/image/sunburst"));
+    assert.equal(good.json.meta.total, 97);
   });
 
   it("allows keyless access when APP_ACCESS_KEY is not set", async () => {
     const env = makeEnv({ APP_ACCESS_KEY: undefined });
     const res = await callWorker(worker, env, "/api/models", { auth: false });
     assert.equal(res.status, 200);
-    assert.equal(res.json.models[0].endpointId, "marketing-studio/image/sunburst");
+    assert.equal(res.json.models.length, 97);
+    assert.ok(res.json.models.some((m) => m.key === "marketing-studio/image/sunburst"));
+    assert.ok(res.json.models.some((m) => m.endpointId === "higgsfield-ai/soul/standard"));
   });
 
   it("returns 404 for unknown API routes and 405 for wrong methods", async () => {
@@ -177,6 +181,45 @@ describe("uploads and media", () => {
     assert.equal(missing.response.status, 404);
     const malformed = await fetchMedia(env, "/media/bad%20id");
     assert.equal(malformed.response.status, 404);
+  });
+
+  it("accepts streaming MP4 video and WAV audio uploads", async () => {
+    const env = makeEnv();
+    const videoBytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+    const video = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(videoBytes.length),
+        "X-Filename": "clip.mp4",
+      },
+      body: videoBytes,
+    });
+    assert.equal(video.status, 201);
+    assert.equal(video.json.contentType, "video/mp4");
+    assert.equal(video.json.size, videoBytes.length);
+    assert.match(video.json.url, /\/media\//);
+    assert.ok(env.MEDIA.objects.has(`uploads/${video.json.id}.mp4`));
+    const videoMedia = await fetchMedia(env, `/media/${video.json.id}`);
+    assert.equal(videoMedia.response.headers.get("content-type"), "video/mp4");
+    assert.deepEqual(videoMedia.bytes, videoBytes);
+
+    const audioBytes = new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4]);
+    const audio = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav", "X-Filename": "voice.wav" },
+      body: audioBytes,
+    });
+    assert.equal(audio.status, 201);
+    assert.equal(audio.json.contentType, "audio/wav");
+    assert.equal(env.MEDIA.objects.get(`uploads/${audio.json.id}.wav`).bytes.length, audioBytes.length);
+
+    const unsupported = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-unknown" },
+      body: audioBytes,
+    });
+    assert.equal(unsupported.status, 415);
   });
 });
 
@@ -477,7 +520,9 @@ describe("video jobs and cancellation", () => {
     assert.equal(create.status, 202);
     const job = create.json.job;
     assert.equal(job.kind, "video");
-    assert.equal(job.mode, "text-to-video");
+    assert.equal(job.mode, "Text to video");
+    assert.equal(job.workflow, "Text to video");
+    assert.equal(job.modelLabel, "Seedance 2.5 · Text to video");
     const submit = activeMock.calls.find((c) => c.method === "POST");
     assert.deepEqual(submit.body, {
       prompt: "A cinematic tracking shot along a sunlit coastal road",
@@ -588,6 +633,156 @@ describe("video jobs and cancellation", () => {
 
     const missing = await callWorker(worker, env, "/api/jobs/00000000-0000-0000-0000-000000000000");
     assert.equal(missing.status, 404);
+  });
+});
+
+describe("Soul ID and Restyle special workflows", () => {
+  it("proxies the Genjutsu Restyle style catalog", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async (call) => {
+      assert.equal(call.method, "GET");
+      assert.equal(call.url, "https://hf.test/models/higgsfield/genjutsu/restyle/v1.0/presets");
+      assert.equal(call.headers.get("authorization"), "Key key-id:key-secret");
+      return jsonResponse({
+        model: "higgsfield/genjutsu/restyle/v1.0",
+        items: [
+          { id: "c2143317-f28d-4c3c-a0b8-39bd547e08a7", name: "Cel-Shaded CG Anime", preview_url: "https://cdn.test/p.webp" },
+        ],
+      });
+    });
+    const res = await callWorker(worker, env, "/api/presets?catalog=genjutsu-restyle");
+    assert.equal(res.status, 200);
+    assert.equal(res.json.catalog, "genjutsu-restyle");
+    assert.equal(res.json.total, 1);
+    assert.deepEqual(res.json.items, [
+      {
+        id: "c2143317-f28d-4c3c-a0b8-39bd547e08a7",
+        name: "Cel-Shaded CG Anime",
+        type: "style",
+        preview_url: "https://cdn.test/p.webp",
+      },
+    ]);
+  });
+
+  it("submits and polls Soul ID character training via /v1/custom-references", async () => {
+    const env = makeEnv();
+    let getCalls = 0;
+    let submitBody = null;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/v1/custom-references") {
+        submitBody = call.body;
+        assert.equal(call.headers.get("authorization"), "Key key-id:key-secret");
+        return jsonResponse({
+          id: "cr-1",
+          name: "My character",
+          model_version: "v1",
+          status: "not_ready",
+          thumbnail_url: null,
+          created_at: "2026-12-18T00:00:00Z",
+        }, 201);
+      }
+      if (call.method === "GET" && url.pathname === "/v1/custom-references/cr-1") {
+        getCalls += 1;
+        if (getCalls === 1) {
+          return jsonResponse({ id: "cr-1", name: "My character", model_version: "v1", status: "in_progress" });
+        }
+        return jsonResponse({
+          id: "cr-1",
+          name: "My character",
+          model_version: "v1",
+          status: "completed",
+          thumbnail_url: "https://cdn.test/thumb.png",
+        });
+      }
+      if (call.method === "GET" && url.origin === "https://cdn.test") {
+        return binaryResponse(PNG_BYTES, "image/png");
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "soul-id/create-character",
+        input: {
+          name: "My character",
+          input_images: [
+            { type: "image_url", image_url: "https://studio.test/media/a" },
+            { type: "image_url", image_url: "https://studio.test/media/b" },
+          ],
+        },
+      },
+    });
+    assert.equal(create.status, 202);
+    assert.deepEqual(submitBody, {
+      name: "My character",
+      model_version: "v1",
+      input_images: [
+        { type: "image_url", image_url: "https://studio.test/media/a" },
+        { type: "image_url", image_url: "https://studio.test/media/b" },
+      ],
+    });
+    const job = create.json.job;
+    assert.equal(job.status, "queued");
+    assert.equal(job.canCancel, false, "Soul ID training has no cancel endpoint");
+    assert.equal(job.requestId, "cr-1");
+
+    const cancel = await callWorker(worker, env, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+    assert.equal(cancel.status, 409);
+    assert.equal(cancel.json.code, "not_cancelable");
+
+    const poll1 = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll1.json.job.status, "in_progress");
+
+    expireRefresh(env, job.id);
+    const poll2 = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll2.json.job.status, "completed");
+    const outputs = poll2.json.job.outputs;
+    const ref = outputs.find((o) => o.kind === "reference");
+    assert.ok(ref, "reference output present");
+    assert.deepEqual(ref.reference, {
+      id: "cr-1",
+      name: "My character",
+      model_version: "v1",
+      status: "completed",
+    });
+    const image = outputs.find((o) => o.kind === "image");
+    assert.ok(image, "thumbnail archived");
+    assert.equal(image.url, `${ORIGIN}/media/${job.id}_image0`);
+    assert.equal(getCalls, 2);
+  });
+
+  it("creates a Restyle job through the generic path", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/higgsfield/genjutsu/restyle/v1.0") {
+        assert.deepEqual(call.body, {
+          prompt: "Keep the original motion",
+          video_url: "https://studio.test/media/clip",
+          preset_id: PRESET_ID,
+          resolution: "1080p",
+        });
+        return queued("r-restyle");
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "higgsfield/genjutsu/restyle/v1.0",
+        input: {
+          prompt: "Keep the original motion",
+          video_url: "https://studio.test/media/clip",
+          preset_id: PRESET_ID,
+          resolution: "1080p",
+        },
+      },
+    });
+    assert.equal(create.status, 202);
+    assert.equal(create.json.job.modelId, "higgsfield/genjutsu/restyle/v1.0");
+    assert.equal(create.json.job.canCancel, true);
   });
 });
 

@@ -1,8 +1,8 @@
 # Sunburst Studio
 
-A polished, single-studio web app for generating campaign **images** with Higgsfield's
-`marketing-studio/image/sunburst` (GPT Image 2.5 Sunburst) and turning them into **videos** with
-Seedance 2.0 / 2.5 — designed to run entirely on the **Cloudflare free tier** (Workers + Static
+A mobile-first web studio that exposes **every Higgsfield image and video workflow** — all
+**97 documented workflows** (17 image, 80 video across 39 model families) — through one
+schema-driven interface, designed to run entirely on the **Cloudflare free tier** (Workers + Static
 Assets + D1 + R2 + Cron Trigger).
 
 Everything runs server-side on Cloudflare; the Higgsfield API key never reaches the browser.
@@ -11,47 +11,81 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
 
 ## What it does
 
-- **Image workflow (GPT Image 2.5 Sunburst)**
-  - Text-to-image with quality (`low`–`max`), resolution (`1k`/`2k`/`4k`), aspect ratio and moderation controls.
-  - Direct editing with up to 16 uploaded reference images.
-  - **Preset enhancement** (`enhance_prompt: true`): loads the live, visible Ads preset catalog
-    (following the `cursor` across pages), requires 1 product image and accepts an optional second
-    model-reference image, and disables direct references while enabled.
-- **Video workflows**
-  - Seedance 2.0 and Seedance 2.5 **text-to-video**.
-  - Seedance 2.0 and Seedance 2.5 **image-to-video** (upload or paste a start image, optional end
-    frame, optional motion prompt). Any generated image has a **"Animate this"** button that loads
-    it as the start frame.
+- **Complete Higgsfield catalog**
+  - 17 image workflows: SOUL, SOUL V2, SOUL Cinema, Soul ID character training, Marketing Studio
+    Image (2.0 Alpha, 2.5 Flare, 2.5 Sunburst), Ads Studio, Grok Image 2.0, Recraft V4.1 (4 variants),
+    Qwen Image 3 (text-to-image / edit), Ideogram 4.0, Z-Image Turbo.
+  - 80 video workflows: Genjutsu (motion transfer / object swap / restyle), Seedance 2.0 and 2.5
+    (text / image / reference / edit / extend), Kling 4.5 Preview, Kling 2.5 Turbo, Kling 2.6,
+    Kling 3.0, Kling motion control, Kling O3, Kling Omni, Happy Horse 1.0 / 1.1, Happy Wan, Happy
+    Wan Prime, Wan 3.0 / 3.0 Prime, Wan 2.6 / 2.7, Cinema Studio 4.0, LTX-2.5, MiniMax H3, Hailuo
+    2.3, PixVerse V6 and Grok Imagine Video 1.5.
+  - Searchable, filterable model picker (All / Image / Video) with popular quick picks and 97
+    workflow entries grouped by family.
+- **Schema-driven forms**
+  - Controls are generated from each workflow's documented *Complete JSON schema*: prompts, selects,
+    numbers, toggles, media URL upload/paste fields, repeatable URL lists, RGB palette pickers, Kling
+    multi-shot prompts, element lists, and Soul ID training image lists.
+  - Required fields and documented defaults are applied automatically; const fields are filled
+    silently; unknown fields are rejected; rare optional parameters live under **Show more settings**
+    so the form stays compact on mobile.
+  - Per-model usage notes and links to the official API docs.
+- **Special workflow support**
+  - **Marketing Studio presets** (2.0 Alpha / 2.5 Flare / 2.5 Sunburst): toggle preset enhancement,
+    load the live visible Ads preset catalog (cursor pagination), require 1 product image + optional
+    model reference image, and enforce `enhance_prompt` rules.
+  - **Genjutsu Restyle**: loads the live Restyle style catalog with previews and submits the chosen
+    `preset_id`.
+  - **Soul ID training**: submits to `POST /v1/custom-references`, polls
+    `GET /v1/custom-references/{id}` (mapping `not_ready` / `queued` / `in_progress` / `completed` /
+    `failed`), surfaces the finished character reference ID, archives its thumbnail, and offers
+    **Use in SOUL** to prefill `custom_reference_id` on the matching SOUL workflow.
 - **Studio workflow**
-  - Async submit with `Idempotency-Key` (safe retries), live status polling with backoff, queued-request
+  - Async submit with `Idempotency-Key` (safe retries), live status polling with backoff, queued
     cancellation, and clear handling of `failed`, `nsfw` and `canceled`.
-  - Auto-archives Higgsfield outputs into your own **R2** bucket before Higgsfield's 7-day retention
-    expires, with signed/URL fallback if archiving fails.
-  - Library and recent history persisted in **D1**, with image/video filters.
-  - Mobile-first responsive UI: bottom navigation with safe-area insets, 16px form controls (no iOS focus
-    zoom), ≥ 42px touch targets, a 3-column workflow switcher, two-column settings and library grids,
-    and scroll-aware result handling.
+  - Outputs are auto-archived into your own **R2** bucket before Higgsfield's 7-day retention
+    expires, with temporary remote URL fallback if archiving fails.
+  - Library and recent history persisted in **D1**, with image/video filters and one-click
+    **Animate** for generated images (loads them into Seedance 2.5 image-to-video).
   - Optional **webhook** path with Standard Webhooks signature verification, plus a **Cron Trigger**
     reconciler as the always-on fallback when no webhook secret is configured.
   - Optional access-key gate (`APP_ACCESS_KEY`) so a deployed studio URL isn't open to the world.
+- **Mobile-first UI**
+  - Fixed bottom navigation is positioned against the viewport (the mobile header drops
+    `backdrop-filter`, which would otherwise capture fixed descendants and pull the nav into the
+    header).
+  - Safe-area insets (`viewport-fit=cover`), 16px form controls (prevents iOS focus zoom), ≥ 42px
+    touch targets, two-column settings grid, bottom-sheet model catalog on phones, horizontally
+    swipeable prompt ideas, touch-visible **Animate** button, and keyboard dismissal before scrolling
+    to results.
 
 ---
 
-## Models wired in
+## Catalog generation
 
-| Studio mode | Model key | Higgsfield endpoint |
-| --- | --- | --- |
-| Image | `image-sunburst` | `POST /marketing-studio/image/sunburst` |
-| Text → Video | `seedance-2-text` | `POST /bytedance/seedance-2.0/text-to-video` |
-| Image → Video | `seedance-2-image` | `POST /bytedance/seedance-2.0/image-to-video` |
-| Text → Video | `seedance-25-text` | `POST /bytedance/seedance-2.5/text-to-video` |
-| Image → Video | `seedance-25-image` | `POST /bytedance/seedance-2.5/image-to-video` |
+The catalog is generated from the official Higgsfield docs:
 
-Preset catalog: `GET /marketing-studio/image/presets?size=50` (with `cursor` pagination).
+- `https://docs.higgsfield.ai/docs/models/image-generation.md`
+- `https://docs.higgsfield.ai/docs/models/video-generation.md`
+- Each linked family page → its workflow pages → each workflow's **Endpoint ID**, usage notes and
+  **Complete JSON schema**.
 
-Each request body is validated strictly against the model's documented Input JSON Schema in
-[`src/models.js`](src/models.js): defaults are filled in, unknown fields are rejected, and the exact
-documented schema is forwarded.
+Files:
+
+- `scripts/hf-models-raw.json` — parsed source data for all 97 workflows.
+- `scripts/build-catalog.mjs` — normalizes names/providers/features and writes the generated module.
+- `src/model-catalog.generated.js` — generated catalog imported by the Worker.
+
+Rebuild after refreshing the raw docs data:
+
+```bash
+npm run catalog:build
+```
+
+Validation and UI metadata are derived from each workflow's schema in `src/models.js`:
+defaults filled, `const` fields inserted, `$ref`/nullable `anyOf` resolved, enums/numbers/strings/
+arrays/objects validated, URL and UUID formats checked, and cross-field Marketing Studio preset
+rules enforced.
 
 ---
 
@@ -63,9 +97,10 @@ Browser (static assets, served free)
    ▼
 Cloudflare Worker ──────────────► Higgsfield API  (Authorization: Key KEY_ID:KEY_SECRET)
    │  POST /api/jobs                 POST /<model endpoint>?hf_webhook=…   (Idempotency-Key)
-   │  GET  /api/jobs/:id             GET  status_url
+   │  GET  /api/jobs/:id             GET  status_url (or /v1/custom-references/{id})
    │  POST /api/jobs/:id/cancel      POST cancel_url
-   │  GET  /api/presets              GET  /marketing-studio/image/presets
+   │  GET  /api/presets              GET /marketing-studio/image/presets
+   │  GET  /api/presets?catalog=…    GET /models/higgsfield/genjutsu/restyle/v1.0/presets
    │
    ├── D1 (jobs, media metadata, webhook dedupe)
    ├── R2 (uploads/<id> and outputs/<job>/<mediaId>, served via /media/:id with Range support)
@@ -81,12 +116,13 @@ Why this shape fits the Workers free tier:
   browser polls `GET /api/jobs/:id`; the Worker refreshes Higgsfield's `status_url` at most once every
   2 seconds per job, and the Cron Trigger (every minute, batches of 8 jobs) advances anything left
   behind.
-- All heavy media bytes stream through R2. Output downloads reuse `Content-Length` streams for R2
-  `put()` (buffering only when length is unknown), staying well inside the 128 MB isolate limit.
-- Output URLs are archived to R2 while Higgsfield still keeps them; failed/expired remote URLs are
-  kept only as a clearly-labelled fallback.
-- Idempotency keys are generated per intended generation, stored in the browser for ambiguous
-  retry recovery, and enforced unique in D1 so a retried `POST /api/jobs` returns the original job.
+- Media bytes stream through R2. Video uploads (≤ 95 MB) stream directly into R2 with a required
+  `Content-Length`; images (≤ 10 MB) and audio (≤ 25 MB) are buffered. Output downloads reuse
+  `Content-Length` streams when available, staying inside the 128 MB isolate limit.
+- Output URLs are archived to R2 while Higgsfield still keeps them; expired remote URLs are kept only
+  as a labelled fallback.
+- Idempotency keys are generated per intended generation, kept for ambiguous retry recovery, and
+  enforced unique in D1 so a retried `POST /api/jobs` returns the original job.
 
 ### Free tier budget (Cloudflare)
 
@@ -110,21 +146,25 @@ Why this shape fits the Workers free tier:
 ```
 sunburst-studio/
 ├── public/
-│   ├── index.html        # app shell
-│   ├── styles.css        # warm ink / sunburst visual system
-│   ├── app.js            # vanilla ES module front-end controller
+│   ├── index.html               # app shell + catalog dialog + access-key dialog
+│   ├── styles.css               # warm ink / sunburst visual system + mobile rules
+│   ├── app.js                   # schema-driven vanilla ES module front-end
 │   └── favicon.svg
 ├── src/
-│   ├── worker.js         # fetch + scheduled handlers, D1/R2 logic, webhook endpoint, media proxy
-│   ├── models.js         # model registry + strict Input JSON Schema validation
-│   └── higgsfield.js     # API calls, presets pagination, webhook signature verification
+│   ├── worker.js                # fetch + scheduled handlers, D1/R2, webhooks, media proxy
+│   ├── models.js                # 97-model registry, UI metadata, JSON-schema validation
+│   ├── higgsfield.js            # API calls, presets, Soul ID lifecycle, webhook verification
+│   └── model-catalog.generated.js  # auto-generated from scripts/hf-models-raw.json
+├── scripts/
+│   ├── hf-models-raw.json       # parsed workflow endpoints, schemas and usage notes
+│   └── build-catalog.mjs        # catalog builder
 ├── migrations/
-│   └── 0001_init.sql     # D1 schema (jobs, media, webhook_events)
+│   └── 0001_init.sql            # D1 schema (jobs, media, webhook_events)
 ├── test/
-│   ├── helpers.js        # in-memory D1 / R2 / fetch fakes + webhook signer
-│   ├── models.test.js
+│   ├── helpers.js               # in-memory D1 / R2 / fetch fakes + webhook signer
+│   ├── models.test.js           # all 97 workflows: schema, UI metadata, validation
 │   ├── higgsfield.test.js
-│   └── worker.test.js
+│   └── worker.test.js           # routes, presets, Soul ID, Restyle, uploads, webhooks, cron
 ├── wrangler.jsonc
 ├── package.json
 ├── .dev.vars.example
@@ -164,8 +204,8 @@ npm run dev
 Open the printed `http://localhost:8787`. Enter your `APP_ACCESS_KEY` when prompted.
 
 > Local uploads are served from `http://localhost:8787/media/...`, which Higgsfield's servers cannot
-> reach. For real generations that include uploaded reference/product/start images, deploy to a
-> public `https://*.workers.dev` or custom domain first (or paste already-public image URLs).
+> reach. For real generations that include uploaded media, deploy to a public
+> `https://*.workers.dev` or custom domain first (or paste already-public media URLs).
 
 ---
 
@@ -185,20 +225,19 @@ npx wrangler secret put HF_WEBHOOK_SECRET   # whsec_... from Higgsfield Console 
 npm run deploy
 ```
 
-`wrangler.jsonc` also defines one Cron Trigger (`* * * * *`) and the `HF_API_BASE` var
+`wrangler.jsonc` defines one Cron Trigger (`* * * * *`) and the `HF_API_BASE` var
 (`https://api.higgsfield.ai`).
 
 ### Optional webhook acceleration
 
-- When `HF_WEBHOOK_SECRET` is set **and** the request origin is HTTPS, submissions include
-  `?hf_webhook=https://<your-origin>/api/webhooks/higgsfield`.
+- When `HF_WEBHOOK_SECRET` is set **and** the request origin is HTTPS, standard generation
+  submissions include `?hf_webhook=https://<your-origin>/api/webhooks/higgsfield`.
 - The Worker verifies `webhook-id`, `webhook-timestamp` (5-minute tolerance) and `webhook-signature`
-  (`v1,<base64>` HMAC-SHA256 over `{id}.{timestamp}.{raw body}`) before trusting any payload, per the
-  Standard Webhooks spec.
+  (`v1,<base64>` HMAC-SHA256 over `{id}.{timestamp}.{raw body}`) before trusting any payload.
 - Deliveries are deduplicated in `webhook_events` by `webhook-id`; unknown `request_id`s return `503`
   so Higgsfield retries until the local job insert is visible.
-- Without the secret, webhooks are not requested at all; open browser tabs poll every few seconds and
-  the Cron Trigger finishes jobs in the background within about a minute.
+- Without the secret, webhooks are not requested; open browser tabs poll every few seconds and the
+  Cron Trigger finishes jobs in the background. Soul ID training always uses status polling.
 
 ### Environment variables / secrets
 
@@ -222,20 +261,25 @@ All `/api/*` routes except `/api/health` and `/api/webhooks/higgsfield` require 
 | Method & path | Description |
 | --- | --- |
 | `GET /api/health` | Public config status (`configured`, `storageReady`, `accessKeyRequired`, `webhookConfigured`). |
-| `GET /api/models` | UI model catalog and limits. |
-| `GET /api/presets` | Proxied, paginated live Ads preset catalog. |
-| `POST /api/uploads` | Raw image body (`Content-Type: image/jpeg\|png\|webp\|gif`, `X-Filename` URL-encoded, ≤ 10 MB) → `{ id, url, contentType, size, filename }`. |
-| `POST /api/jobs` | Body `{ model: "<model key>", input: { … } }`, optional `Idempotency-Key` header → `202 { job }` (or `200 { job, reused: true }`). |
+| `GET /api/models` | Full UI catalog: 97 workflows with prompt metadata, normalized field descriptors, notes and features. |
+| `GET /api/presets` | Proxied, paginated live Marketing Studio Ads preset catalog. |
+| `GET /api/presets?catalog=genjutsu-restyle` | Proxied live Genjutsu Restyle style catalog. |
+| `POST /api/uploads` | Raw media body (`image/jpeg|png|webp|gif` ≤ 10 MB, `video/mp4` ≤ 95 MB with Content-Length, `audio/wav|x-wav|mpeg|mp3` ≤ 25 MB; `X-Filename` URL-encoded) → `{ id, url, contentType, size, filename }`. |
+| `POST /api/jobs` | Body `{ model: "<workflow key>", input: { … } }`, optional `Idempotency-Key` header → `202 { job }` (or `200 { job, reused: true }`). |
 | `GET /api/jobs?limit=60&kind=image\|video` | Recent jobs, newest first. |
 | `GET /api/jobs/:id` | Job detail; refreshes pending jobs from Higgsfield (throttled to 2 s). |
-| `POST /api/jobs/:id/cancel` | Cancels a queued request at Higgsfield; returns `409` if already started. |
+| `POST /api/jobs/:id/cancel` | Cancels a queued request at Higgsfield; returns `409` if already started or not cancelable (e.g. Soul ID training). |
 | `POST /api/webhooks/higgsfield` | Optional signed webhook receiver. |
 | `GET /media/:id` | Serves R2 uploads/outputs with `Range`, `ETag`, `HEAD` and `?download=1`. |
-| `DELETE /api/jobs/:id` | Not implemented — see [Cleanup](#cleanup--retention). |
 
 Job status values: `queued`, `in_progress`, `completed`, `failed`, `nsfw`, `canceled`.
 Errors use `{ error, code?, field? }`; upstream `401` is mapped to `502` (so it isn't confused with
 the studio gate), `403` insufficient balance to `402`, and `429` passes through `Retry-After`.
+
+Model keys are the workflow endpoint IDs (e.g. `bytedance/seedance-2.5/text-to-video`,
+`marketing-studio/image/sunburst`, `kling-video/v3.0/pro/text-to-video`), except Soul ID training
+which uses `soul-id/create-character`. Legacy keys from the original 5-model version
+(`image-sunburst`, `seedance-2-text`, …) still resolve.
 
 ---
 
@@ -254,20 +298,22 @@ From the Higgsfield docs read for this build:
   requests are refunded.**
 - **Higgsfield output retention is 7 days by default**; responses include `expires_at`. This app
   copies outputs into your R2 bucket on completion so they outlive that window.
-- `Authorization: Key KEY_ID:KEY_SECRET`; legacy `hf-api-key` / `hf-secret` headers exist but are not
-  used here.
+- **Soul ID character training** returns a character reference (`id`, `status`, `thumbnail_url`, …)
+  rather than generated images; poll `GET /v1/custom-references/{id}` until `completed`, then pass
+  its `id` as `custom_reference_id` to SOUL, SOUL V2 or SOUL Cinema.
 - Rate limits: concurrency-based on the account; queue full returns `429` with `Retry-After`
   (`account_queue_full`). The UI surfaces the retry hint and the Worker passes `Retry-After` through.
+- Other models have their own published pricing, credit costs and limits in the Higgsfield Console;
+  check each model page before generating expensive video runs.
 
 ---
 
 ## Cleanup & retention
 
-- **R2**: Objects live until you delete them. Consider adding an R2 lifecycle rule to expire
-  `uploads/` and/or `outputs/` after your preferred window (e.g. 30 days). Media URLs are served by
-  the Worker from the `media` table.
-- **D1**: Jobs are kept for history; you can periodically delete old `jobs` rows and their `media`
-  rows/R2 objects. Deleting a job row alone leaves R2 objects orphaned.
+- **R2**: Objects live until you delete them. Consider an R2 lifecycle rule to expire `uploads/`
+  and/or `outputs/` after your preferred window (e.g. 30 days).
+- **D1**: Jobs are kept for history; periodically delete old `jobs` rows with their `media` rows and
+  R2 objects. Deleting a job row alone leaves R2 objects orphaned.
 - **Higgsfield**: With default 7-day retention, files expire automatically; `DELETE
   /requests/{request_id}` could be called after archiving if you want Higgsfield to drop data earlier.
 
@@ -281,7 +327,7 @@ From the Higgsfield docs read for this build:
   Access** in front of the Worker (Zero Trust free tier for up to 50 users) and/or remove the public
   `workers.dev` route in favour of a custom domain behind Access.
 - Uploaded media and archived outputs are served publicly by unguessable IDs because Higgsfield must
-  be able to fetch uploaded `image_urls` at generation time. Do not upload sensitive material.
+  be able to fetch uploaded URLs at generation time. Do not upload sensitive material.
 - The access key is stored in `sessionStorage` for the browser tab. Clear it by closing the tab or
   using the **Access key** button to change it.
 - Webhook deliveries are signature-verified; requests without a valid `v1` signature are rejected.
@@ -298,41 +344,51 @@ npm test
 node --test test/*.test.js
 ```
 
-45 tests cover:
+55 tests cover:
 
-- strict validation for all 5 model workflows and enhanced-image constraints,
-- Higgsfield request/error mapping, preset pagination and cursor-cycle guard,
-- Standard Webhooks signing/verification (including stale timestamps and tampered bodies),
-- Worker routes end-to-end against in-memory D1/R2/fetch fakes: uploads, media range requests, job
-  creation, idempotency dedupe, polling throttle, output archiving + fallback, cancellation, upstream
-  errors, webhook finalization/dedupe/rejection, and Cron reconciliation.
+- full 97-workflow catalog presence, UI field types, features and strict schema validation — including
+  minimal valid input checks for every workflow;
+- Marketing Studio preset rules across all three variants, Seedance, Soul ID nested `input_images`,
+  Recraft RGB palettes, Kling multi-prompt/elements, const fields and UUID normalization;
+- Higgsfield request/error mapping, preset pagination, Restyle presets and Soul ID lifecycle;
+- Standard Webhooks signing/verification (stale timestamps, tampered bodies, multiple signatures);
+- Worker routes end-to-end against in-memory D1/R2/fetch fakes: image/video/audio uploads, media
+  range requests, job creation, idempotency dedupe, polling throttle, output archiving + fallback,
+  cancellation, upstream errors, webhook finalization/dedupe/rejection, Soul ID training, Restyle and
+  Cron reconciliation.
 
-No live Higgsfield calls or Cloudflare deploys were made here (no `HF_API_KEY` / Cloudflare
-credentials were provided in this environment). Deploying and generating against your account is the
-final verification step.
+A separate jsdom smoke test (run during development) exercised the real front-end controller:
+boot, catalog dialog (97 entries, filters, search), model switching, form rendering for Seedance /
+Soul ID / Restyle / Kling, exact payload submission, and preset loading.
+
+No live Higgsfield generations were executed during development (no `HF_API_KEY` available in that
+environment). Deploying and generating against your account is the final verification step.
 
 ---
 
 ## Higgsfield docs used
 
-- Marketing Studio Image (GPT Image 2.5 Sunburst) model doc:
-  `https://dash.higgsfield.ai/models/marketing-studio/image/sunburst/llms.txt`
-- Shared docs: `https://docs.higgsfield.ai/docs/llms.txt` →
-  `authentication`, `concepts/requests`, `concepts/polling`, `how-to/webhooks`, `concepts/file-uploads`,
-  `concepts/idempotency`, `concepts/errors`, `concepts/rate-limits`, `concepts/billing-and-retention`,
+- Model indexes:
+  - `https://docs.higgsfield.ai/docs/models/image-generation.md`
+  - `https://docs.higgsfield.ai/docs/models/video-generation.md`
+  - `https://docs.higgsfield.ai/docs/models.md`
+- Model & workflow pages: 39 family pages and 97 workflow pages under
+  `https://docs.higgsfield.ai/docs/models/…` (each workflow's Endpoint ID, usage notes and Complete
+  JSON schema were parsed into `scripts/hf-models-raw.json`).
+- Shared docs: `https://docs.higgsfield.ai/docs/llms.txt` → `authentication`, `concepts/requests`,
+  `concepts/polling`, `how-to/webhooks`, `concepts/file-uploads`, `concepts/idempotency`,
+  `concepts/errors`, `concepts/rate-limits`, `concepts/billing-and-retention`,
   `enterprise/data-retention`, `api-reference/headers`, `api-reference/requests/*`.
-- Video models:
-  - `https://docs.higgsfield.ai/docs/models/seedance-2/text-to-video.md`
-  - `https://docs.higgsfield.ai/docs/models/seedance-2/image-to-video.md`
-  - `https://docs.higgsfield.ai/docs/models/seedance-2-5/text-to-video.md`
-  - `https://docs.higgsfield.ai/docs/models/seedance-2-5/image-to-video.md`
-- Cloudflare: Workers limits (`/workers/platform/limits/`), pricing, Static Assets binding,
-  Wrangler configuration, R2 Workers API reference and usage (ranged reads / known-length streams).
+- Soul ID character training (`/docs/models/soul-id/create-character.md`) and Genjutsu Restyle style
+  catalogs (`/docs/models/genjutsu/restyle.md`) required custom non-standard lifecycle handling.
+- Cloudflare: Workers limits, pricing, Static Assets binding, Wrangler configuration, R2 Workers API
+  reference and usage (ranged reads / known-length streams).
 
-## Adding another model
+## Adding or refreshing models
 
-1. Add an entry to `MODELS` in `src/models.js` with `endpointId`, `kind`, `mode`, `prompt`, `controls`
-   and any `special` / `imageInput` blocks.
-2. Add it to a mode's `models` array in `MODES` (or add a new mode).
-3. Validation and UI controls are schema-driven; images vs. videos are inferred from `kind`.
-4. Add a test case in `test/models.test.js` and submit through `/api/jobs`.
+1. Refresh `scripts/hf-models-raw.json` from the docs index (family pages → workflow pages → Complete
+   JSON schema, endpoint ID, usage notes).
+2. Run `npm run catalog:build` to regenerate `src/model-catalog.generated.js`.
+3. Validation, normalized UI fields and the model picker update automatically from the schema.
+4. Add workflow-specific special handling only if a model has a non-standard lifecycle (as done for
+   Marketing Studio presets, Genjutsu Restyle presets and Soul ID training).

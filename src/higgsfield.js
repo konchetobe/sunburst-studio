@@ -128,11 +128,48 @@ export async function hfRequest(env, method, pathOrUrl, { body, headers = {} } =
   return payload;
 }
 
+function mapCustomReferenceStatus(status) {
+  switch (status) {
+    case "not_ready":
+    case "queued":
+      return "queued";
+    case "in_progress":
+      return "in_progress";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    default:
+      return "queued";
+  }
+}
+
 export async function submitGeneration(env, { model, input, idempotencyKey, webhookUrl }) {
-  let path = `/${model.endpointId}`;
-  if (webhookUrl) path += `?hf_webhook=${encodeURIComponent(webhookUrl)}`;
   const headers = {};
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+  // Soul ID character training uses its own asynchronous custom-reference lifecycle.
+  if (model.feature === "custom-reference") {
+    const result = await hfRequest(env, "POST", model.submitPath || "/v1/custom-references", {
+      body: input,
+      headers,
+    });
+    if (!result || typeof result !== "object" || !result.id) {
+      throw new HiggsfieldError(502, "Unexpected Soul ID response from the Higgsfield API", {
+        code: "unexpected_response",
+      });
+    }
+    return {
+      request_id: String(result.id),
+      status: mapCustomReferenceStatus(result.status),
+      status_url: `${getApiBase(env)}/v1/custom-references/${encodeURIComponent(result.id)}`,
+      cancel_url: null,
+      custom_reference: result,
+    };
+  }
+
+  let path = model.submitPath || `/${model.endpointId}`;
+  if (webhookUrl) path += `?hf_webhook=${encodeURIComponent(webhookUrl)}`;
   const result = await hfRequest(env, "POST", path, { body: input, headers });
   if (!result || typeof result !== "object" || !result.request_id || !result.status) {
     throw new HiggsfieldError(502, "Unexpected submit response from the Higgsfield API", {
@@ -144,6 +181,22 @@ export async function submitGeneration(env, { model, input, idempotencyKey, webh
 
 export async function getRequestStatus(env, statusUrl) {
   const result = await hfRequest(env, "GET", statusUrl);
+  if (statusUrl.includes("/v1/custom-references/")) {
+    if (!result || typeof result !== "object") {
+      throw new HiggsfieldError(502, "Unexpected Soul ID response from the Higgsfield API", {
+        code: "unexpected_response",
+      });
+    }
+    const status = mapCustomReferenceStatus(result.status);
+    const normalized = { request_id: String(result.id ?? ""), status };
+    if (status === "failed") normalized.error = result.fail_reason || "Character training failed";
+    if (status === "completed") {
+      normalized.custom_reference = result;
+      normalized.images = result.thumbnail_url ? [{ url: result.thumbnail_url }] : [];
+      normalized.expires_at = result.expires_at ?? null;
+    }
+    return normalized;
+  }
   if (!result || typeof result !== "object" || !result.status) {
     throw new HiggsfieldError(502, "Unexpected status response from the Higgsfield API", {
       code: "unexpected_response",
@@ -168,6 +221,26 @@ export async function fetchPresetsPage(env, { size = 50, cursor = null } = {}) {
     });
   }
   return page;
+}
+
+/** Fetch the current Genjutsu Restyle style presets. */
+export async function fetchRestylePresets(env) {
+  const result = await hfRequest(env, "GET", "/models/higgsfield/genjutsu/restyle/v1.0/presets");
+  if (!result || typeof result !== "object" || !Array.isArray(result.items)) {
+    throw new HiggsfieldError(502, "Unexpected Restyle preset response from the Higgsfield API", {
+      code: "unexpected_response",
+    });
+  }
+  return {
+    items: result.items
+      .filter((item) => item && typeof item === "object" && item.id)
+      .map((item) => ({
+        id: String(item.id),
+        name: String(item.name ?? item.id),
+        type: "style",
+        preview_url: typeof item.preview_url === "string" ? item.preview_url : null,
+      })),
+  };
 }
 
 /** Fetch the live, visible Ads presets, following the server cursor across pages. */

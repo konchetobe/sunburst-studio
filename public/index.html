@@ -77,16 +77,16 @@
         <section id="view-create" class="view" aria-labelledby="hero-title">
           <div class="hero">
             <div class="hero-copy">
-              <p class="eyebrow"><span class="eyebrow-dot"></span> Higgsfield API · Image + Video</p>
+              <p class="eyebrow"><span class="eyebrow-dot"></span> Higgsfield API · 97 Workflows</p>
               <h1 id="hero-title">Make something <span class="grad-text">sunburst</span>.</h1>
               <p class="hero-sub">
-                Generate campaign images with GPT Image 2.5 Sunburst, edit them with reference shots,
-                then animate the best frames into motion with Seedance — all archived to your own
-                Cloudflare storage.
+                Every Higgsfield image and video workflow in one studio — SOUL, Marketing Studio,
+                Seedance, Kling, Wan, Grok, Recraft, Qwen, LTX and more. Generate, edit, restyle and
+                extend, with outputs archived to your own Cloudflare storage.
               </p>
               <div class="hero-chips" aria-label="Powered by">
-                <span class="chip"><span data-icon="sun"></span> GPT Image 2.5 Sunburst</span>
-                <span class="chip"><span data-icon="film"></span> Seedance 2.0 / 2.5</span>
+                <span class="chip"><span data-icon="layers"></span> 97 Higgsfield workflows</span>
+                <span class="chip"><span data-icon="film"></span> Image + Video</span>
                 <span class="chip"><span data-icon="cloud"></span> Workers · D1 · R2</span>
               </div>
             </div>
@@ -101,13 +101,13 @@
                 <div class="sun-ring"></div>
               </div>
               <div class="hero-card hero-card-a">
-                <span class="mini-label">Image</span>
-                <strong>GPT Image 2.5</strong>
+                <span class="mini-label">Catalog</span>
+                <strong>97 workflows</strong>
                 <span class="mini-bar"></span>
               </div>
               <div class="hero-card hero-card-b">
-                <span class="mini-label">Video</span>
-                <strong>Seedance</strong>
+                <span class="mini-label">Modalities</span>
+                <strong>Image · Video</strong>
                 <span class="mini-bar short"></span>
               </div>
             </div>
@@ -116,17 +116,21 @@
           <div class="workspace">
             <!-- COMPOSER -->
             <section class="composer card" aria-label="Generation controls">
-              <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Workflow"></div>
+              <div class="model-selector" id="model-selector">
+                <button type="button" class="model-selector-btn" id="model-selector-btn" aria-haspopup="dialog">
+                  <span class="model-selector-icon" id="model-selector-icon" aria-hidden="true"></span>
+                  <span class="model-selector-text">
+                    <span class="model-selector-meta" id="model-selector-meta">Loading models…</span>
+                    <strong class="model-selector-label" id="model-selector-label">Higgsfield catalog</strong>
+                  </span>
+                  <span class="model-selector-change">Change <span data-icon="chevron"></span></span>
+                </button>
+              </div>
 
               <form id="studio-form" novalidate>
-                <div class="model-row hidden" id="model-row">
-                  <span class="model-row-label" id="model-row-label">Model</span>
-                  <div class="model-picker" id="model-picker" role="radiogroup" aria-label="Model"></div>
-                </div>
-
-                <div class="field prompt-field">
+                <div class="field prompt-field" id="prompt-field">
                   <div class="field-head">
-                    <label for="prompt" id="prompt-label">Describe the image</label>
+                    <label for="prompt" id="prompt-label">Prompt</label>
                     <span class="char-count" id="prompt-count">0 / 5000</span>
                   </div>
                   <textarea
@@ -134,12 +138,14 @@
                     name="prompt"
                     rows="4"
                     spellcheck="true"
-                    placeholder="A premium skincare campaign on sculptural stone, soft morning light…"
+                    placeholder="Describe what you want to create…"
                   ></textarea>
                   <div class="prompt-ideas" id="prompt-ideas" aria-label="Prompt ideas"></div>
                 </div>
 
-                <div class="controls-grid" id="dynamic-controls"></div>
+                <div id="model-notes" class="model-notes hidden"></div>
+
+                <div id="dynamic-controls"></div>
 
                 <div id="special-sections"></div>
 
@@ -147,7 +153,7 @@
 
                 <div class="form-footer">
                   <button type="submit" class="primary-btn" id="submit-btn">
-                    <span class="btn-label">Generate image</span>
+                    <span class="btn-label">Generate</span>
                     <span class="btn-icon" data-icon="arrow"></span>
                   </button>
                   <p class="form-note" id="form-note">
@@ -230,6 +236,41 @@
         <a href="https://docs.higgsfield.ai/docs/llms.txt" target="_blank" rel="noreferrer">API docs</a>
       </footer>
     </div>
+
+    <!-- MODEL CATALOG DIALOG -->
+    <dialog id="model-dialog" class="model-dialog" aria-labelledby="model-dialog-title">
+      <div class="model-sheet">
+        <div class="model-sheet-head">
+          <div>
+            <h2 id="model-dialog-title">Choose a model</h2>
+            <p id="model-dialog-subtitle">97 Higgsfield workflows · 17 image · 80 video</p>
+          </div>
+          <button type="button" class="icon-close" id="model-dialog-close" aria-label="Close model picker">
+            <span data-icon="x"></span>
+          </button>
+        </div>
+        <div class="model-search-row">
+          <div class="model-search">
+            <span data-icon="search"></span>
+            <input
+              type="search"
+              id="model-search"
+              placeholder="Search models, families, workflows…"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              enterkeyhint="search"
+            />
+          </div>
+        </div>
+        <div class="model-filter-tabs" id="model-filter-tabs" role="tablist" aria-label="Filter models">
+          <button type="button" class="model-filter-btn is-active" data-model-filter="all">All <span id="count-all">97</span></button>
+          <button type="button" class="model-filter-btn" data-model-filter="image">Image <span id="count-image">17</span></button>
+          <button type="button" class="model-filter-btn" data-model-filter="video">Video <span id="count-video">80</span></button>
+        </div>
+        <div class="model-list" id="model-list"></div>
+      </div>
+    </dialog>
 
     <!-- ACCESS KEY DIALOG -->
     <dialog id="key-dialog" class="key-dialog">

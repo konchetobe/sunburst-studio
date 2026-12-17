@@ -24,7 +24,7 @@ import {
   cancelRequest,
   extractArtifacts,
   fetchAllPresets,
-  getApiBase,
+  fetchRestylePresets,
   getApiKey,
   getRequestStatus,
   HiggsfieldError,
@@ -32,12 +32,18 @@ import {
   verifyWebhookSignature,
 } from "./higgsfield.js";
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MB = 1024 * 1024;
+// MIME types accepted by /api/uploads. Images/audio are buffered; videos stream to R2.
 const UPLOAD_TYPES = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
+  "image/jpeg": { ext: "jpg", kind: "image", maxBytes: 10 * MB },
+  "image/png": { ext: "png", kind: "image", maxBytes: 10 * MB },
+  "image/webp": { ext: "webp", kind: "image", maxBytes: 10 * MB },
+  "image/gif": { ext: "gif", kind: "image", maxBytes: 10 * MB },
+  "video/mp4": { ext: "mp4", kind: "video", maxBytes: 95 * MB },
+  "audio/wav": { ext: "wav", kind: "audio", maxBytes: 25 * MB },
+  "audio/x-wav": { ext: "wav", kind: "audio", maxBytes: 25 * MB },
+  "audio/mpeg": { ext: "mp3", kind: "audio", maxBytes: 25 * MB },
+  "audio/mp3": { ext: "mp3", kind: "audio", maxBytes: 25 * MB },
 };
 const REFRESH_MIN_MS = 2000;
 const CRON_BATCH_SIZE = 8;
@@ -169,6 +175,13 @@ function serializeJob(row, origin) {
   const model = getModel(row.model_key);
   const outputs = readOutputs(row)
     .map((item) => {
+      if (item.kind === "reference") {
+        return {
+          kind: "reference",
+          reference: item.reference ?? null,
+          expiresAt: item.expiresAt ?? null,
+        };
+      }
       const storedUrl = item.mediaId ? `${origin}/media/${item.mediaId}` : null;
       const url = storedUrl || item.remoteUrl || null;
       if (!url) return null;
@@ -194,6 +207,7 @@ function serializeJob(row, origin) {
     provider: model?.provider ?? null,
     kind: row.kind,
     mode: row.mode,
+    workflow: model?.workflow ?? row.mode,
     prompt: row.prompt ?? null,
     input: parseJson(row.input_json, {}),
     status: row.status,
@@ -205,7 +219,7 @@ function serializeJob(row, origin) {
     lastCheckedAt: row.last_checked_at ?? null,
     expiresAt: row.expires_at ?? null,
     outputs,
-    canCancel: row.status === "queued",
+    canCancel: row.status === "queued" && Boolean(row.cancel_url),
   };
 }
 
@@ -285,6 +299,23 @@ async function finalizeCompleted(env, job, { artifactsSource, expiresAt = null }
       // Keep the remote URL as a fallback; it stays valid until expires_at.
       outputs.push(base);
     }
+  }
+  if (artifactsSource?.custom_reference && typeof artifactsSource.custom_reference === "object") {
+    const ref = artifactsSource.custom_reference;
+    outputs.push({
+      kind: "reference",
+      mediaId: null,
+      remoteUrl: null,
+      contentType: null,
+      size: null,
+      expiresAt,
+      reference: {
+        id: ref.id ?? job.higgsfield_request_id,
+        name: ref.name ?? null,
+        model_version: ref.model_version ?? null,
+        status: "completed",
+      },
+    });
   }
   const now = Date.now();
   const outputJson = JSON.stringify(outputs);
@@ -415,15 +446,20 @@ export async function reconcilePending(env, { limit = CRON_BATCH_SIZE } = {}) {
 
 // ------------------------------------------------------------- API handlers
 
-async function handlePresets(env) {
+async function handlePresets(env, url) {
   if (!getApiKey(env)) {
     return errorResponse(503, "Higgsfield credentials are not configured on the server.", {
       code: "missing_credentials",
     });
   }
+  const catalog = url?.searchParams.get("catalog") || "marketing";
   try {
+    if (catalog === "genjutsu-restyle") {
+      const result = await fetchRestylePresets(env);
+      return jsonResponse({ items: result.items, total: result.items.length, truncated: false, catalog });
+    }
     const result = await fetchAllPresets(env, { size: 50 });
-    return jsonResponse({ items: result.items, total: result.total, truncated: result.truncated });
+    return jsonResponse({ items: result.items, total: result.total, truncated: result.truncated, catalog: "marketing" });
   } catch (err) {
     if (err instanceof HiggsfieldError) return hfErrorResponse(err);
     throw err;
@@ -435,23 +471,24 @@ async function handleUpload(request, env, url) {
     return errorResponse(503, "Storage bindings are not configured.", { code: "missing_storage" });
   }
   const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  const ext = UPLOAD_TYPES[contentType];
-  if (!ext) {
-    return errorResponse(415, "Unsupported file type. Upload a JPEG, PNG, WebP or GIF image.", {
-      code: "unsupported_type",
+  const typeInfo = UPLOAD_TYPES[contentType];
+  if (!typeInfo) {
+    return errorResponse(
+      415,
+      "Unsupported file type. Upload an image (JPEG, PNG, WebP, GIF), MP4 video or WAV/MP3 audio.",
+      { code: "unsupported_type" },
+    );
+  }
+  const maxBytes = typeInfo.maxBytes;
+  const limitLabel = `${Math.round(maxBytes / MB)} MB`;
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return errorResponse(413, `File is larger than the ${limitLabel} limit for ${typeInfo.kind}.`, {
+      code: "too_large",
     });
   }
-  const declaredLength = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_UPLOAD_BYTES) {
-    return errorResponse(413, "Image is larger than the 10 MB limit.", { code: "too_large" });
-  }
-  const buffer = await request.arrayBuffer();
-  if (buffer.byteLength === 0) return errorResponse(400, "Uploaded file is empty.", { code: "empty_file" });
-  if (buffer.byteLength > MAX_UPLOAD_BYTES) {
-    return errorResponse(413, "Image is larger than the 10 MB limit.", { code: "too_large" });
-  }
 
-  let filename = `upload.${ext}`;
+  let filename = `upload.${typeInfo.ext}`;
   const rawFilename = request.headers.get("x-filename");
   if (rawFilename) {
     try {
@@ -460,26 +497,50 @@ async function handleUpload(request, env, url) {
       filename = rawFilename;
     }
   }
-  filename = String(filename).split(/[\\/]/).pop().replace(/[\x00-\x1f\x7f"]/g, "_").slice(0, 120) || `upload.${ext}`;
+  filename = String(filename).split(/[\\/]/).pop().replace(/[\x00-\x1f\x7f"]/g, "_").slice(0, 120) || `upload.${typeInfo.ext}`;
 
   const id = crypto.randomUUID();
-  const r2Key = `uploads/${id}.${ext}`;
-  await env.MEDIA.put(r2Key, buffer, {
+  const r2Key = `uploads/${id}.${typeInfo.ext}`;
+  let size = 0;
+  let bodyToStore;
+  if (typeInfo.kind === "video") {
+    // Stream videos straight to R2 so large files never sit in the isolate's 128 MB heap.
+    if (!Number.isFinite(declaredLength) || declaredLength <= 0 || !request.body) {
+      return errorResponse(411, "Video uploads require a Content-Length header.", {
+        code: "length_required",
+      });
+    }
+    size = declaredLength;
+    bodyToStore = request.body;
+  } else {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength === 0) return errorResponse(400, "Uploaded file is empty.", { code: "empty_file" });
+    if (buffer.byteLength > maxBytes) {
+      return errorResponse(413, `File is larger than the ${limitLabel} limit for ${typeInfo.kind}.`, {
+        code: "too_large",
+      });
+    }
+    size = buffer.byteLength;
+    bodyToStore = buffer;
+  }
+
+  const stored = await env.MEDIA.put(r2Key, bodyToStore, {
     httpMetadata: { contentType, cacheControl: "public, max-age=3600" },
   });
+  if (stored?.size) size = stored.size;
   const now = Date.now();
   await env.DB.prepare(
     `INSERT INTO media (id, r2_key, content_type, size, filename, kind, job_id, created_at)
      VALUES (?, ?, ?, ?, ?, 'upload', NULL, ?)`,
   )
-    .bind(id, r2Key, contentType, buffer.byteLength, filename, now)
+    .bind(id, r2Key, contentType, size, filename, now)
     .run();
   return jsonResponse(
     {
       id,
       url: `${url.origin}/media/${id}`,
       contentType,
-      size: buffer.byteLength,
+      size,
       filename,
     },
     201,
@@ -574,9 +635,9 @@ async function handleCreateJob(request, env, url) {
       submitted.request_id,
       idempotencyKey,
       model.key,
-      model.endpointId,
+      model.endpointId || model.key,
       model.kind,
-      model.mode,
+      model.workflow,
       input.prompt ?? null,
       JSON.stringify(input),
       initialStatus,
@@ -651,8 +712,13 @@ async function handleCancelJob(env, id, url) {
       job: serializeJob(job, url.origin),
     });
   }
-  const cancelUrl =
-    job.cancel_url || `${getApiBase(env)}/requests/${job.higgsfield_request_id}/cancel`;
+  if (!job.cancel_url) {
+    return errorResponse(409, "This workflow does not support cancellation.", {
+      code: "not_cancelable",
+      job: serializeJob(job, url.origin),
+    });
+  }
+  const cancelUrl = job.cancel_url;
   try {
     await cancelRequest(env, cancelUrl);
   } catch (err) {
@@ -847,7 +913,7 @@ async function handleApi(request, env, ctx, url) {
     return jsonResponse(publicModels());
   }
   if (path === "/api/presets" && method === "GET") {
-    return await handlePresets(env);
+    return await handlePresets(env, url);
   }
   if (path === "/api/uploads" && method === "POST") {
     return await handleUpload(request, env, url);
