@@ -1,0 +1,20 @@
+{
+  "name": "sunburst-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sunburst Studio — a Cloudflare Workers app for Higgsfield image and video models",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply sunburst-studio --local",
+    "db:migrate:remote": "wrangler d1 migrations apply sunburst-studio --remote",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.50.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

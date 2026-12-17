@@ -1,0 +1,883 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import worker, { reconcilePending } from "../src/worker.js";
+import {
+  callWorker,
+  FakeR2,
+  installFetch,
+  jsonResponse,
+  makeEnv,
+  ORIGIN,
+  signWebhook,
+} from "./helpers.js";
+
+const PRESET_ID = "7e68c81e-5f97-4f48-bcab-f0d4dd75a99d";
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+
+let activeMock = null;
+afterEach(() => {
+  if (activeMock) {
+    activeMock.restore();
+    activeMock = null;
+  }
+});
+
+function queued(requestId, base = "https://hf.test") {
+  return jsonResponse({
+    status: "queued",
+    request_id: requestId,
+    status_url: `${base}/requests/${requestId}/status`,
+    cancel_url: `${base}/requests/${requestId}/cancel`,
+  });
+}
+
+function expireRefresh(env, id) {
+  const row = env.DB.jobs.get(id);
+  row.last_checked_at = Date.now() - 10_000;
+}
+
+function binaryResponse(bytes, contentType, extraHeaders = {}) {
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Content-Length": String(bytes.length),
+      ...extraHeaders,
+    },
+  });
+}
+
+async function fetchMedia(env, path, headers = {}) {
+  const response = await worker.fetch(new Request(`${ORIGIN}${path}`, { headers }), env, {
+    waitUntil() {},
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { response, bytes };
+}
+
+describe("health, auth and catalog", () => {
+  it("serves public health without exposing secrets", async () => {
+    const env = makeEnv();
+    const res = await callWorker(worker, env, "/api/health", { auth: false });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json, {
+      ok: true,
+      name: "Sunburst Studio",
+      configured: true,
+      accessKeyRequired: true,
+      webhookConfigured: false,
+      storageReady: true,
+    });
+    assert.ok(!res.text.includes("key-secret"));
+  });
+
+  it("guards the studio API with APP_ACCESS_KEY", async () => {
+    const env = makeEnv();
+    const noKey = await callWorker(worker, env, "/api/models", { auth: false });
+    assert.equal(noKey.status, 401);
+    assert.equal(noKey.json.code, "app_unauthorized");
+    const wrong = await callWorker(worker, env, "/api/models", {
+      auth: false,
+      headers: { "X-App-Key": "wrong" },
+    });
+    assert.equal(wrong.status, 401);
+    const good = await callWorker(worker, env, "/api/models");
+    assert.equal(good.status, 200);
+    assert.equal(good.json.models.length, 5);
+    assert.equal(good.json.modes.length, 3);
+  });
+
+  it("allows keyless access when APP_ACCESS_KEY is not set", async () => {
+    const env = makeEnv({ APP_ACCESS_KEY: undefined });
+    const res = await callWorker(worker, env, "/api/models", { auth: false });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.models[0].endpointId, "marketing-studio/image/sunburst");
+  });
+
+  it("returns 404 for unknown API routes and 405 for wrong methods", async () => {
+    const env = makeEnv();
+    assert.equal((await callWorker(worker, env, "/api/nope")).status, 404);
+    const wrong = await callWorker(worker, env, "/api/jobs", { method: "DELETE" });
+    assert.equal(wrong.status, 405);
+    assert.equal(wrong.headers.get("allow"), "GET, POST");
+  });
+});
+
+describe("uploads and media", () => {
+  it("uploads an image to R2, records it in D1 and serves it with range support", async () => {
+    const env = makeEnv();
+    const upload = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: {
+        "Content-Type": "image/png",
+        "X-Filename": encodeURIComponent("My Product.png"),
+      },
+      body: PNG_BYTES,
+    });
+    assert.equal(upload.status, 201);
+    assert.equal(upload.json.contentType, "image/png");
+    assert.equal(upload.json.size, PNG_BYTES.length);
+    assert.equal(upload.json.filename, "My Product.png");
+    assert.equal(upload.json.url, `${ORIGIN}/media/${upload.json.id}`);
+    assert.ok(env.MEDIA.objects.has(`uploads/${upload.json.id}.png`));
+    assert.equal(env.DB.media.get(upload.json.id).kind, "upload");
+
+    const media = await fetchMedia(env, `/media/${upload.json.id}`);
+    assert.equal(media.response.status, 200);
+    assert.equal(media.response.headers.get("content-type"), "image/png");
+    assert.equal(media.response.headers.get("accept-ranges"), "bytes");
+    assert.deepEqual(media.bytes, PNG_BYTES);
+
+    const attachment = await fetchMedia(env, `/media/${upload.json.id}?download=1`);
+    assert.match(attachment.response.headers.get("content-disposition"), /^attachment;/);
+
+    const head = await worker.fetch(new Request(`${ORIGIN}/media/${upload.json.id}`, { method: "HEAD" }), env, { waitUntil() {} });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), String(PNG_BYTES.length));
+
+    const ranged = await fetchMedia(env, `/media/${upload.json.id}`, { Range: "bytes=1-3" });
+    assert.equal(ranged.response.status, 206);
+    assert.equal(ranged.response.headers.get("content-range"), `bytes 1-3/${PNG_BYTES.length}`);
+    assert.deepEqual(ranged.bytes, PNG_BYTES.slice(1, 4));
+
+    const badRange = await fetchMedia(env, `/media/${upload.json.id}`, { Range: "bytes=99-120" });
+    assert.equal(badRange.response.status, 416);
+    assert.equal(badRange.response.headers.get("content-range"), `bytes */${PNG_BYTES.length}`);
+  });
+
+  it("rejects unsupported upload types, empty files and oversized files", async () => {
+    const env = makeEnv();
+    const badType = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf" },
+      body: PNG_BYTES,
+    });
+    assert.equal(badType.status, 415);
+    assert.equal(badType.json.code, "unsupported_type");
+
+    const empty = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "image/png" },
+      body: new Uint8Array(),
+    });
+    assert.equal(empty.status, 400);
+
+    const tooBig = await callWorker(worker, env, "/api/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "image/png", "Content-Length": String(11 * 1024 * 1024) },
+      body: PNG_BYTES,
+    });
+    assert.equal(tooBig.status, 413);
+    assert.equal(tooBig.json.code, "too_large");
+  });
+
+  it("returns 404 for unknown or malformed media ids", async () => {
+    const env = makeEnv();
+    const missing = await fetchMedia(env, "/media/does-not-exist");
+    assert.equal(missing.response.status, 404);
+    const malformed = await fetchMedia(env, "/media/bad%20id");
+    assert.equal(malformed.response.status, 404);
+  });
+});
+
+describe("image jobs", () => {
+  it("submits, deduplicates by idempotency key, polls, archives output to R2 and serves it", async () => {
+    const env = makeEnv();
+    let statusCalls = 0;
+    let downloadCalls = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") {
+        return queued("r1");
+      }
+      if (call.method === "GET" && url.pathname === "/requests/r1/status") {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          return jsonResponse({ request_id: "r1", status: "in_progress", status_url: "https://hf.test/requests/r1/status" });
+        }
+        return jsonResponse({
+          request_id: "r1",
+          status: "completed",
+          images: [{ url: "https://cdn.test/out.png" }],
+          expires_at: "2027-01-01T00:00:00.000Z",
+        });
+      }
+      if (call.method === "GET" && url.origin === "https://cdn.test") {
+        downloadCalls += 1;
+        assert.equal(call.headers.get("authorization"), null);
+        return binaryResponse(PNG_BYTES, "image/png");
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const payload = {
+      model: "image-sunburst",
+      input: {
+        prompt: "A cinematic scene at sunset",
+        quality: "high",
+        resolution: "2k",
+        aspect_ratio: "16:9",
+        enhance_prompt: false,
+      },
+    };
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      headers: { "Idempotency-Key": "idem-image-1" },
+      body: payload,
+    });
+    assert.equal(create.status, 202);
+    assert.equal(create.json.reused, false);
+    const job = create.json.job;
+    assert.equal(job.status, "queued");
+    assert.equal(job.kind, "image");
+    assert.equal(job.modelId, "marketing-studio/image/sunburst");
+    assert.equal(job.canCancel, true);
+    assert.deepEqual(job.outputs, []);
+    assert.match(job.id, /^[0-9a-f-]{36}$/);
+
+    const submitCall = activeMock.calls.find((c) => c.method === "POST" && c.url.includes("hf.test"));
+    assert.equal(submitCall.headers.get("authorization"), "Key key-id:key-secret");
+    assert.equal(submitCall.headers.get("idempotency-key"), "idem-image-1");
+    assert.equal(new URL(submitCall.url).search, "");
+    assert.deepEqual(submitCall.body, {
+      prompt: "A cinematic scene at sunset",
+      quality: "high",
+      resolution: "2k",
+      aspect_ratio: "16:9",
+      moderation: "auto",
+      enhance_prompt: false,
+    });
+
+    // Replaying the same idempotency key returns the existing job without another submit.
+    const replay = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      headers: { "Idempotency-Key": "idem-image-1" },
+      body: payload,
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.json.reused, true);
+    assert.equal(replay.json.job.id, job.id);
+    assert.equal(activeMock.calls.filter((c) => c.method === "POST" && c.url.includes("hf.test")).length, 1);
+
+    // First poll moves the job to in_progress.
+    const poll1 = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll1.status, 200);
+    assert.equal(poll1.json.job.status, "in_progress");
+    assert.equal(poll1.json.job.canCancel, false);
+    assert.equal(statusCalls, 1);
+
+    // Immediate second read is throttled to protect subrequests.
+    const poll2 = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll2.json.job.status, "in_progress");
+    assert.equal(statusCalls, 1);
+
+    // After the refresh window, the next poll completes and archives the image.
+    expireRefresh(env, job.id);
+    const poll3 = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll3.json.job.status, "completed");
+    assert.equal(statusCalls, 2);
+    assert.equal(downloadCalls, 1);
+    const output = poll3.json.job.outputs[0];
+    assert.equal(output.kind, "image");
+    assert.equal(output.mediaId, `${job.id}_image0`);
+    assert.equal(output.url, `${ORIGIN}/media/${job.id}_image0`);
+    assert.equal(output.downloadUrl, `${ORIGIN}/media/${job.id}_image0?download=1`);
+    assert.equal(output.fallbackUrl, "https://cdn.test/out.png");
+    assert.equal(output.contentType, "image/png");
+    assert.equal(output.size, PNG_BYTES.length);
+    assert.equal(poll3.json.job.expiresAt, "2027-01-01T00:00:00.000Z");
+    assert.equal(poll3.json.job.error, null);
+
+    assert.ok(env.MEDIA.objects.has(`outputs/${job.id}/${job.id}_image0.png`));
+    const media = await fetchMedia(env, `/media/${job.id}_image0`);
+    assert.equal(media.response.status, 200);
+    assert.deepEqual(media.bytes, PNG_BYTES);
+    assert.equal(media.response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+
+    const stored = env.DB.jobs.get(job.id);
+    assert.equal(stored.status, "completed");
+    assert.ok(stored.completed_at);
+    assert.equal(stored.output_json.includes(`"mediaId":"${job.id}_image0"`), true);
+
+    const list = await callWorker(worker, env, "/api/jobs?kind=image&limit=10");
+    assert.equal(list.status, 200);
+    assert.equal(list.json.jobs.length, 1);
+    assert.equal(list.json.jobs[0].outputs[0].url, `${ORIGIN}/media/${job.id}_image0`);
+    const videoList = await callWorker(worker, env, "/api/jobs?kind=video");
+    assert.equal(videoList.json.jobs.length, 0);
+  });
+
+  it("falls back to the remote output URL when archiving fails", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") return queued("r-fallback");
+      if (url.pathname === "/requests/r-fallback/status") {
+        return jsonResponse({
+          request_id: "r-fallback",
+          status: "completed",
+          images: [{ url: "https://cdn.test/expiring.png" }],
+        });
+      }
+      if (url.origin === "https://cdn.test") return new Response("nope", { status: 500 });
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      headers: { "Idempotency-Key": "idem-fallback" },
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    const id = create.json.job.id;
+    expireRefresh(env, id);
+    const poll = await callWorker(worker, env, `/api/jobs/${id}`);
+    assert.equal(poll.json.job.status, "completed");
+    const output = poll.json.job.outputs[0];
+    assert.equal(output.mediaId, null);
+    assert.equal(output.url, "https://cdn.test/expiring.png");
+    assert.equal(output.downloadUrl, "https://cdn.test/expiring.png");
+  });
+
+  it("validates inputs and rejects unknown models without calling Higgsfield", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async () => {
+      throw new Error("Should not call upstream");
+    });
+    const unknown = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "nope", input: { prompt: "hi" } },
+    });
+    assert.equal(unknown.status, 400);
+    assert.equal(unknown.json.field, "model");
+
+    const missingPrompt = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: {} },
+    });
+    assert.equal(missingPrompt.status, 400);
+    assert.equal(missingPrompt.json.code, "validation_error");
+    assert.equal(missingPrompt.json.field, "prompt");
+
+    const badEnhance = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "image-sunburst",
+        input: { prompt: "hi", enhance_prompt: true, image_urls: ["https://example.com/a.png"] },
+      },
+    });
+    assert.equal(badEnhance.status, 400);
+    assert.equal(badEnhance.json.field, "preset_id");
+
+    const badIdem = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      headers: { "Idempotency-Key": "has space" },
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(badIdem.status, 400);
+    assert.equal(badIdem.json.field, "Idempotency-Key");
+    assert.equal(activeMock.calls.length, 0);
+  });
+
+  it("supports direct reference images and enhanced preset payloads", async () => {
+    const env = makeEnv();
+    const submittedBodies = [];
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "GET" && url.pathname === "/marketing-studio/image/presets") {
+        return jsonResponse({
+          total: 1,
+          cursor: null,
+          items: [{ id: PRESET_ID, type: "ads", name: "Premium Product Ad" }],
+        });
+      }
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") {
+        submittedBodies.push(call.body);
+        return queued(`r-${submittedBodies.length}`);
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const presets = await callWorker(worker, env, "/api/presets");
+    assert.equal(presets.status, 200);
+    assert.deepEqual(presets.json.items, [{ id: PRESET_ID, type: "ads", name: "Premium Product Ad" }]);
+
+    const direct = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "image-sunburst",
+        input: {
+          prompt: "Put it on marble",
+          enhance_prompt: false,
+          image_urls: ["https://studio.test/media/a", "https://studio.test/media/b"],
+        },
+      },
+    });
+    assert.equal(direct.status, 202);
+    assert.deepEqual(submittedBodies[0].image_urls, [
+      "https://studio.test/media/a",
+      "https://studio.test/media/b",
+    ]);
+    assert.equal(submittedBodies[0].enhance_prompt, false);
+
+    const enhanced = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "image-sunburst",
+        input: {
+          prompt: "Minimal, bright and premium",
+          enhance_prompt: true,
+          preset_id: PRESET_ID,
+          image_urls: ["https://studio.test/media/product", "https://studio.test/media/model"],
+          aspect_ratio: "auto",
+        },
+      },
+    });
+    assert.equal(enhanced.status, 202);
+    assert.equal(submittedBodies[1].enhance_prompt, true);
+    assert.equal(submittedBodies[1].preset_id, PRESET_ID);
+    assert.deepEqual(submittedBodies[1].image_urls, [
+      "https://studio.test/media/product",
+      "https://studio.test/media/model",
+    ]);
+    assert.equal(submittedBodies[1].quality, "high");
+  });
+});
+
+describe("video jobs and cancellation", () => {
+  it("creates a Seedance 2.5 text-to-video job with the exact schema and handles failure", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/bytedance/seedance-2.5/text-to-video") return queued("r-video");
+      if (url.pathname === "/requests/r-video/status") {
+        return jsonResponse({
+          request_id: "r-video",
+          status: "failed",
+          error: "Generation failed upstream",
+          expires_at: "2027-01-02T00:00:00.000Z",
+        });
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "seedance-25-text",
+        input: {
+          prompt: "A cinematic tracking shot along a sunlit coastal road",
+          duration: 8,
+          resolution: "1080p",
+          aspect_ratio: "16:9",
+          bitrate_mode: "high",
+          output_format: "mp4",
+          generate_audio: false,
+        },
+      },
+    });
+    assert.equal(create.status, 202);
+    const job = create.json.job;
+    assert.equal(job.kind, "video");
+    assert.equal(job.mode, "text-to-video");
+    const submit = activeMock.calls.find((c) => c.method === "POST");
+    assert.deepEqual(submit.body, {
+      prompt: "A cinematic tracking shot along a sunlit coastal road",
+      duration: 8,
+      resolution: "1080p",
+      aspect_ratio: "16:9",
+      bitrate_mode: "high",
+      output_format: "mp4",
+      generate_audio: false,
+    });
+
+    expireRefresh(env, job.id);
+    const poll = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll.json.job.status, "failed");
+    assert.equal(poll.json.job.error, "Generation failed upstream");
+    assert.equal(poll.json.job.outputs.length, 0);
+    assert.equal(poll.json.job.expiresAt, "2027-01-02T00:00:00.000Z");
+  });
+
+  it("creates an image-to-video job with optional prompt omitted and cancels a queued request", async () => {
+    const env = makeEnv();
+    let cancelCalls = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/bytedance/seedance-2.0/image-to-video") return queued("r-i2v");
+      if (call.method === "POST" && url.pathname === "/requests/r-i2v/cancel") {
+        cancelCalls += 1;
+        return new Response(null, { status: 202 });
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const missingImage = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "seedance-2-image", input: { duration: 5 } },
+    });
+    assert.equal(missingImage.status, 400);
+    assert.equal(missingImage.json.field, "image_url");
+
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: {
+        model: "seedance-2-image",
+        input: { image_url: "https://studio.test/media/start", duration: 5 },
+      },
+    });
+    assert.equal(create.status, 202);
+    const job = create.json.job;
+    const submit = activeMock.calls.find((c) => c.method === "POST" && c.url.includes("hf.test"));
+    assert.deepEqual(submit.body, {
+      duration: 5,
+      resolution: "720p",
+      generate_audio: true,
+      image_url: "https://studio.test/media/start",
+    });
+    assert.equal("prompt" in submit.body, false);
+
+    const cancel = await callWorker(worker, env, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+    assert.equal(cancel.status, 200);
+    assert.equal(cancel.json.job.status, "canceled");
+    assert.equal(cancel.json.job.canCancel, false);
+    assert.equal(cancel.json.job.error, null);
+    assert.equal(cancelCalls, 1);
+    assert.equal(env.DB.jobs.get(job.id).status, "canceled");
+
+    const cancelAgain = await callWorker(worker, env, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+    assert.equal(cancelAgain.status, 200);
+    assert.equal(cancelAgain.json.job.status, "canceled");
+    assert.equal(cancelCalls, 1);
+  });
+
+  it("refuses to cancel in-progress jobs and refreshes when Higgsfield says cancellation is too late", async () => {
+    const env = makeEnv();
+    let statusCalls = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/bytedance/seedance-2.0/text-to-video") return queued("r-late");
+      if (call.method === "POST" && url.pathname === "/requests/r-late/cancel") {
+        return jsonResponse({ detail: "Request already started" }, 400);
+      }
+      if (call.method === "GET" && url.pathname === "/requests/r-late/status") {
+        statusCalls += 1;
+        return jsonResponse({ request_id: "r-late", status: "in_progress" });
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "seedance-2-text", input: { prompt: "waves" } },
+    });
+    const job = create.json.job;
+    expireRefresh(env, job.id);
+    const poll = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(poll.json.job.status, "in_progress");
+    assert.equal(poll.json.job.canCancel, false);
+    const directCancel = await callWorker(worker, env, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+    assert.equal(directCancel.status, 409);
+    assert.equal(directCancel.json.code, "already_started");
+    assert.equal(env.DB.jobs.get(job.id).status, "in_progress");
+
+    // Fresh queued job whose upstream cancel returns 400: handler refreshes status.
+    env.DB.jobs.get(job.id).status = "queued";
+    const lateCancel = await callWorker(worker, env, `/api/jobs/${job.id}/cancel`, { method: "POST" });
+    assert.equal(lateCancel.status, 409);
+    assert.equal(lateCancel.json.code, "already_started");
+    assert.equal(lateCancel.json.job.status, "in_progress");
+    assert.equal(statusCalls, 2);
+
+    const missing = await callWorker(worker, env, "/api/jobs/00000000-0000-0000-0000-000000000000");
+    assert.equal(missing.status, 404);
+  });
+});
+
+describe("upstream error handling", () => {
+  async function setupError(response) {
+    const env = makeEnv();
+    activeMock = installFetch(async () => response());
+    return env;
+  }
+
+  it("maps upstream 401 to 502 (not app auth) with upstreamStatus", async () => {
+    const env = await setupError(() => jsonResponse({ detail: "Invalid credentials" }, 401));
+    const res = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(res.status, 502);
+    assert.equal(res.json.upstreamStatus, 401);
+    assert.equal(res.json.code, undefined);
+    assert.match(res.json.error, /Invalid credentials/);
+    assert.equal(env.DB.jobs.size, 0);
+  });
+
+  it("passes through 429 with Retry-After", async () => {
+    const env = await setupError(() =>
+      jsonResponse(
+        {
+          detail: {
+            code: "account_queue_full",
+            message: "Too many queued generations for this account",
+            retryable: true,
+            limit: 40,
+            retry_after_seconds: 30,
+          },
+        },
+        429,
+        { "Retry-After": "30", "X-Correlation-ID": "corr-9" },
+      ),
+    );
+    const res = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get("retry-after"), "30");
+    assert.equal(res.json.retryAfter, "30");
+    assert.equal(res.json.code, "account_queue_full");
+    assert.equal(res.json.correlationId, "corr-9");
+  });
+
+  it("maps insufficient balance (403) to 402 and validation (422) to 400", async () => {
+    const env403 = await setupError(() => jsonResponse({ detail: "Insufficient balance" }, 403));
+    const r403 = await callWorker(worker, env403, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(r403.status, 402);
+    activeMock.restore();
+    const env422 = await setupError(() => jsonResponse({ detail: [{ loc: ["body", "prompt"], msg: "bad" }] }, 422));
+    const r422 = await callWorker(worker, env422, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(r422.status, 400);
+    assert.match(r422.json.error, /bad/);
+  });
+
+  it("reports missing server credentials as 503", async () => {
+    const env = makeEnv({ HF_API_KEY: undefined });
+    const res = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.json.code, "missing_credentials");
+    const presets = await callWorker(worker, env, "/api/presets");
+    assert.equal(presets.status, 503);
+  });
+});
+
+describe("webhooks", () => {
+  const WEBHOOK_SECRET = `whsec_${Buffer.from("webhook-signing-secret-32bytes!").toString("base64")}`;
+
+  it("verifies signatures, archives webhook output, deduplicates deliveries and rejects bad signatures", async () => {
+    const env = makeEnv({ HF_WEBHOOK_SECRET: WEBHOOK_SECRET });
+    let downloads = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") {
+        assert.equal(url.searchParams.get("hf_webhook"), `${ORIGIN}/api/webhooks/higgsfield`);
+        return queued("r-hook");
+      }
+      if (url.origin === "https://cdn.test") {
+        downloads += 1;
+        return binaryResponse(PNG_BYTES, "image/png");
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "webhook test" } },
+    });
+    assert.equal(create.status, 202);
+    const job = create.json.job;
+
+    const now = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({
+      request_id: "r-hook",
+      status: "completed",
+      error: null,
+      expires_at: "2027-01-03T00:00:00.000Z",
+      payload: { images: [{ url: "https://cdn.test/webhook.png", content_type: "image/png" }] },
+    });
+    const sign = (id) => signWebhook({ secret: WEBHOOK_SECRET, id, timestamp: String(now), body });
+
+    const bad = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      headers: {
+        "Content-Type": "application/json",
+        "webhook-id": "evt_bad",
+        "webhook-timestamp": String(now),
+        "webhook-signature": "v1,AAAA",
+      },
+      body,
+    });
+    assert.equal(bad.status, 401);
+    assert.equal(bad.json.code, "invalid_signature");
+    assert.equal(env.DB.jobs.get(job.id).status, "queued");
+
+    const good = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      headers: {
+        "Content-Type": "application/json",
+        "webhook-id": "evt_1",
+        "webhook-timestamp": String(now),
+        "webhook-signature": sign("evt_1"),
+      },
+      body,
+    });
+    assert.equal(good.status, 200);
+    assert.deepEqual(good.json, { ok: true });
+    assert.equal(downloads, 1);
+    const updated = (await callWorker(worker, env, `/api/jobs/${job.id}`)).json.job;
+    assert.equal(updated.status, "completed");
+    assert.equal(updated.outputs[0].url, `${ORIGIN}/media/${job.id}_image0`);
+    assert.equal(updated.expiresAt, "2027-01-03T00:00:00.000Z");
+
+    const duplicate = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      headers: {
+        "Content-Type": "application/json",
+        "webhook-id": "evt_1",
+        "webhook-timestamp": String(now),
+        "webhook-signature": sign("evt_1"),
+      },
+      body,
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.json.duplicate, true);
+    assert.equal(downloads, 1);
+  });
+
+  it("finalizes failed webhook events and retries unknown jobs", async () => {
+    const env = makeEnv({ HF_WEBHOOK_SECRET: WEBHOOK_SECRET });
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/bytedance/seedance-2.0/text-to-video") return queued("r-hook-fail");
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "seedance-2-text", input: { prompt: "waves" } },
+    });
+    const job = create.json.job;
+    const now = Math.floor(Date.now() / 1000);
+
+    const unknownBody = JSON.stringify({ request_id: "r-unknown", status: "failed", error: "x", payload: null });
+    const unknown = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      headers: {
+        "Content-Type": "application/json",
+        "webhook-id": "evt_unknown",
+        "webhook-timestamp": String(now),
+        "webhook-signature": signWebhook({ secret: WEBHOOK_SECRET, id: "evt_unknown", timestamp: String(now), body: unknownBody }),
+      },
+      body: unknownBody,
+    });
+    assert.equal(unknown.status, 503);
+    assert.equal(unknown.json.code, "unknown_request");
+
+    const failBody = JSON.stringify({
+      request_id: "r-hook-fail",
+      status: "failed",
+      error: "Generation failed",
+      expires_at: "2027-01-04T00:00:00.000Z",
+      payload: null,
+    });
+    const fail = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      headers: {
+        "Content-Type": "application/json",
+        "webhook-id": "evt_fail",
+        "webhook-timestamp": String(now),
+        "webhook-signature": signWebhook({ secret: WEBHOOK_SECRET, id: "evt_fail", timestamp: String(now), body: failBody }),
+      },
+      body: failBody,
+    });
+    assert.equal(fail.status, 200);
+    const updated = await callWorker(worker, env, `/api/jobs/${job.id}`);
+    assert.equal(updated.json.job.status, "failed");
+    assert.equal(updated.json.job.error, "Generation failed");
+    assert.equal(updated.json.job.expiresAt, "2027-01-04T00:00:00.000Z");
+  });
+
+  it("returns 503 when the webhook secret is not configured", async () => {
+    const env = makeEnv();
+    const res = await callWorker(worker, env, "/api/webhooks/higgsfield", {
+      method: "POST",
+      auth: false,
+      body: { request_id: "x", status: "completed" },
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.json.code, "webhook_not_configured");
+  });
+});
+
+describe("cron reconciliation", () => {
+  it("polls pending jobs and archives completed video output", async () => {
+    const env = makeEnv();
+    const videoBytes = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]);
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/bytedance/seedance-2.0/text-to-video") return queued("r-cron");
+      if (url.pathname === "/requests/r-cron/status") {
+        return jsonResponse({
+          request_id: "r-cron",
+          status: "completed",
+          video: { url: "https://cdn.test/out.mp4" },
+          expires_at: "2027-01-05T00:00:00.000Z",
+        });
+      }
+      if (url.origin === "https://cdn.test") return binaryResponse(videoBytes, "video/mp4");
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "seedance-2-text", input: { prompt: "waves" } },
+    });
+    const job = create.json.job;
+    const result = await reconcilePending(env);
+    assert.equal(result.checked, 1);
+    const stored = env.DB.jobs.get(job.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.output_json.includes(`"kind":"video"`), true);
+    assert.equal(stored.output_json.includes(`"mediaId":"${job.id}_video0"`), true);
+    assert.ok(env.MEDIA.objects.has(`outputs/${job.id}/${job.id}_video0.mp4`));
+    const media = await fetchMedia(env, `/media/${job.id}_video0`);
+    assert.equal(media.response.status, 200);
+    assert.equal(media.response.headers.get("content-type"), "video/mp4");
+    assert.deepEqual(media.bytes, videoBytes);
+  });
+
+  it("can be triggered through the scheduled handler with waitUntil", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") return queued("r-sched");
+      if (url.pathname === "/requests/r-sched/status") {
+        return jsonResponse({ request_id: "r-sched", status: "completed", images: [{ url: "https://cdn.test/sched.png" }] });
+      }
+      if (url.origin === "https://cdn.test") return binaryResponse(PNG_BYTES, "image/png");
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const create = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      body: { model: "image-sunburst", input: { prompt: "scheduled" } },
+    });
+    let pending;
+    await worker.scheduled({ cron: "* * * * *" }, env, {
+      waitUntil(promise) {
+        pending = promise;
+      },
+    });
+    assert.ok(pending);
+    await pending;
+    assert.equal(env.DB.jobs.get(create.json.job.id).status, "completed");
+  });
+});

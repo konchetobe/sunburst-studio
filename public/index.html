@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f0c09" />
+    <meta
+      name="description"
+      content="Sunburst Studio — generate campaign images with GPT Image 2.5 Sunburst and animate them with Seedance, running on Cloudflare Workers."
+    />
+    <title>Sunburst Studio — Higgsfield image &amp; video workbench</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="backdrop" aria-hidden="true">
+      <div class="orb orb-a"></div>
+      <div class="orb orb-b"></div>
+      <div class="grain"></div>
+    </div>
+
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#create" id="brand-link" aria-label="Sunburst Studio home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <circle cx="20" cy="20" r="7.2" fill="url(#brandCore)" />
+              <g stroke="url(#brandRay)" stroke-width="2.4" stroke-linecap="round">
+                <path d="M20 3.5v6" />
+                <path d="M20 30.5v6" />
+                <path d="M3.5 20h6" />
+                <path d="M30.5 20h6" />
+                <path d="M8.3 8.3l4.2 4.2" />
+                <path d="M27.5 27.5l4.2 4.2" />
+                <path d="M31.7 8.3l-4.2 4.2" />
+                <path d="M12.5 27.5l-4.2 4.2" />
+              </g>
+              <defs>
+                <linearGradient id="brandCore" x1="12" y1="12" x2="28" y2="28">
+                  <stop stop-color="#ffd36e" />
+                  <stop offset="1" stop-color="#ff6a3d" />
+                </linearGradient>
+                <linearGradient id="brandRay" x1="4" y1="4" x2="36" y2="36">
+                  <stop stop-color="#ffcf6b" />
+                  <stop offset="1" stop-color="#ff8a3d" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span class="brand-text">Sunburst <em>Studio</em></span>
+        </a>
+
+        <nav class="main-nav" aria-label="Primary">
+          <button type="button" class="nav-btn is-active" data-view="create">Create</button>
+          <button type="button" class="nav-btn" data-view="library">
+            Library <span class="nav-count" id="library-count" hidden>0</span>
+          </button>
+        </nav>
+
+        <div class="topbar-right">
+          <span class="status-chip" id="config-pill" title="Server configuration">
+            <span class="status-dot"></span>
+            <span class="status-text">Connecting…</span>
+          </span>
+          <button type="button" class="ghost-btn compact hidden" id="access-key-btn" title="Change studio access key">
+            <span data-icon="key"></span>
+            <span class="hide-sm">Access key</span>
+          </button>
+        </div>
+      </header>
+
+      <main>
+        <!-- CREATE VIEW -->
+        <section id="view-create" class="view" aria-labelledby="hero-title">
+          <div class="hero">
+            <div class="hero-copy">
+              <p class="eyebrow"><span class="eyebrow-dot"></span> Higgsfield API · Image + Video</p>
+              <h1 id="hero-title">Make something <span class="grad-text">sunburst</span>.</h1>
+              <p class="hero-sub">
+                Generate campaign images with GPT Image 2.5 Sunburst, edit them with reference shots,
+                then animate the best frames into motion with Seedance — all archived to your own
+                Cloudflare storage.
+              </p>
+              <div class="hero-chips" aria-label="Powered by">
+                <span class="chip"><span data-icon="sun"></span> GPT Image 2.5 Sunburst</span>
+                <span class="chip"><span data-icon="film"></span> Seedance 2.0 / 2.5</span>
+                <span class="chip"><span data-icon="cloud"></span> Workers · D1 · R2</span>
+              </div>
+            </div>
+            <div class="hero-art" aria-hidden="true">
+              <div class="sun-disc">
+                <div class="sun-rays">
+                  <span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span>
+                </div>
+                <div class="sun-core"></div>
+                <div class="sun-ring"></div>
+              </div>
+              <div class="hero-card hero-card-a">
+                <span class="mini-label">Image</span>
+                <strong>GPT Image 2.5</strong>
+                <span class="mini-bar"></span>
+              </div>
+              <div class="hero-card hero-card-b">
+                <span class="mini-label">Video</span>
+                <strong>Seedance</strong>
+                <span class="mini-bar short"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="workspace">
+            <!-- COMPOSER -->
+            <section class="composer card" aria-label="Generation controls">
+              <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="Workflow"></div>
+
+              <form id="studio-form" novalidate>
+                <div class="model-row hidden" id="model-row">
+                  <span class="model-row-label" id="model-row-label">Model</span>
+                  <div class="model-picker" id="model-picker" role="radiogroup" aria-label="Model"></div>
+                </div>
+
+                <div class="field prompt-field">
+                  <div class="field-head">
+                    <label for="prompt" id="prompt-label">Describe the image</label>
+                    <span class="char-count" id="prompt-count">0 / 5000</span>
+                  </div>
+                  <textarea
+                    id="prompt"
+                    name="prompt"
+                    rows="4"
+                    spellcheck="true"
+                    placeholder="A premium skincare campaign on sculptural stone, soft morning light…"
+                  ></textarea>
+                  <div class="prompt-ideas" id="prompt-ideas" aria-label="Prompt ideas"></div>
+                </div>
+
+                <div class="controls-grid" id="dynamic-controls"></div>
+
+                <div id="special-sections"></div>
+
+                <div class="form-message hidden" id="form-message" role="alert"></div>
+
+                <div class="form-footer">
+                  <button type="submit" class="primary-btn" id="submit-btn">
+                    <span class="btn-label">Generate image</span>
+                    <span class="btn-icon" data-icon="arrow"></span>
+                  </button>
+                  <p class="form-note" id="form-note">
+                    Runs on your Higgsfield account credits. Outputs are archived to your R2 bucket.
+                  </p>
+                </div>
+              </form>
+            </section>
+
+            <!-- RESULT + RECENT -->
+            <section class="result-column" aria-label="Result">
+              <div id="result-empty" class="empty-result card">
+                <div class="empty-orbit" aria-hidden="true">
+                  <div class="orbit-ring ring-one"></div>
+                  <div class="orbit-ring ring-two"></div>
+                  <div class="orbit-sun"></div>
+                </div>
+                <h2>Your canvas is waiting</h2>
+                <p>
+                  Describe a scene or upload a product shot. Your generation will appear here with
+                  live status, downloads, and one-click animation.
+                </p>
+                <div class="empty-hints">
+                  <span><span data-icon="check"></span> Async submit &amp; polling</span>
+                  <span><span data-icon="check"></span> Saved to R2</span>
+                  <span><span data-icon="check"></span> Idempotent retries</span>
+                </div>
+              </div>
+
+              <article id="result-card" class="result-card card hidden" aria-live="polite"></article>
+
+              <section class="recent-panel card" id="recent-panel">
+                <div class="section-head">
+                  <h2>Recent creations</h2>
+                  <button type="button" class="link-btn" id="view-all-btn">View library <span data-icon="arrow-right"></span></button>
+                </div>
+                <div id="recent-list" class="recent-list"></div>
+              </section>
+            </section>
+          </div>
+        </section>
+
+        <!-- LIBRARY VIEW -->
+        <section id="view-library" class="view hidden" aria-labelledby="library-title">
+          <div class="library-head">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-dot"></span> Your archive</p>
+              <h1 id="library-title">Library</h1>
+              <p class="library-sub">Every image and video you've made, stored in your studio's Cloudflare R2 bucket.</p>
+            </div>
+            <div class="library-tools">
+              <div class="filter-tabs" id="library-filters" role="tablist" aria-label="Filter library">
+                <button type="button" class="filter-btn is-active" data-filter="all">All</button>
+                <button type="button" class="filter-btn" data-filter="image">Images</button>
+                <button type="button" class="filter-btn" data-filter="video">Videos</button>
+              </div>
+              <button type="button" class="ghost-btn" id="library-refresh-btn">
+                <span data-icon="refresh"></span> Refresh
+              </button>
+            </div>
+          </div>
+          <div id="library-grid" class="library-grid"></div>
+          <div id="library-empty" class="empty-library card hidden">
+            <div class="empty-glyph" aria-hidden="true"><span data-icon="layers"></span></div>
+            <h2>Nothing here yet</h2>
+            <p>Create your first image or video and it will show up in the library.</p>
+            <button type="button" class="primary-btn" id="library-create-btn">
+              <span class="btn-label">Open the studio</span>
+              <span class="btn-icon" data-icon="arrow"></span>
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>Sunburst Studio</span>
+        <span class="footer-dot">·</span>
+        <span>Higgsfield requests are async; results kept in R2 for your archive.</span>
+        <span class="footer-dot">·</span>
+        <a href="https://docs.higgsfield.ai/docs/llms.txt" target="_blank" rel="noreferrer">API docs</a>
+      </footer>
+    </div>
+
+    <!-- ACCESS KEY DIALOG -->
+    <dialog id="key-dialog" class="key-dialog">
+      <form method="dialog" id="key-form" class="key-card">
+        <div class="key-icon" aria-hidden="true"><span data-icon="key"></span></div>
+        <h2 id="key-dialog-title">Unlock the studio</h2>
+        <p id="key-dialog-copy">
+          This studio is protected by an access key. Enter it to continue — it stays in this browser tab.
+        </p>
+        <label class="field-label" for="key-input">Access key</label>
+        <input type="password" id="key-input" autocomplete="current-password" placeholder="Your APP_ACCESS_KEY" />
+        <p class="key-error hidden" id="key-error"></p>
+        <div class="key-actions">
+          <button type="button" class="ghost-btn" id="key-cancel-btn">Cancel</button>
+          <button type="submit" class="primary-btn" id="key-save-btn">
+            <span class="btn-label">Unlock</span>
+            <span class="btn-icon" data-icon="arrow"></span>
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `npm run dev` (wrangler dev). Never commit .dev.vars.
+HF_API_KEY=your_key_id:your_key_secret
+APP_ACCESS_KEY=choose-a-studio-access-key
+
+# Optional: enables signed webhooks on HTTPS origins during local/remote dev
+# HF_WEBHOOK_SECRET=whsec_your_signing_secret
+
+# Optional: override API base
+# HF_API_BASE=https://api.higgsfield.ai
