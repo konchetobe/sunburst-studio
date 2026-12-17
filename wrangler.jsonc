@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "sunburst-studio",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "64e89168-751d-493b-a225-56b33e5fb113",
       "migrations_dir": "migrations"
     }
   ],
