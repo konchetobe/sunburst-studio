@@ -51,9 +51,13 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
     reconciler as the always-on fallback when no webhook secret is configured.
   - Optional access-key gate (`APP_ACCESS_KEY`) so a deployed studio URL isn't open to the world.
 - **Mobile-first UI**
-  - Fixed bottom navigation is positioned against the viewport (the mobile header drops
-    `backdrop-filter`, which would otherwise capture fixed descendants and pull the nav into the
-    header).
+  - Two-row sticky header on phones: brand/status row plus a docked **Create / Library** switch.
+    No floating bottom pill overlapping content (and no fixed-position descendants inside a
+    `backdrop-filter` container).
+  - Horizontal overflow guards: `overflow-x: clip` on the root (with a hidden fallback),
+    `min-width: 0` / `max-width: 100%` on every grid/flex wrapper so nowrap scrollers (prompt ideas,
+    hero chips, long model labels) stay inside their containers, and `minmax(0, 1fr)` mobile grid
+    tracks.
   - Safe-area insets (`viewport-fit=cover`), 16px form controls (prevents iOS focus zoom), ≥ 42px
     touch targets, two-column settings grid, bottom-sheet model catalog on phones, horizontally
     swipeable prompt ideas, touch-visible **Animate** button, and keyboard dismissal before scrolling

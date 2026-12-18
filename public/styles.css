@@ -4737,3 +4737,144 @@ input[type="number"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==========================================================================
+   Mobile overflow hard-stop + docked header navigation
+   - min-width: 0 on grid/flex children stops nowrap scrollers (prompt ideas,
+     hero chips, long model labels) from widening the page track.
+   - clip prevents any residual horizontal panning without breaking sticky.
+   - Create / Library moves into a second sticky header row on phones instead
+     of a floating bottom pill that overlapped content.
+   ========================================================================== */
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+@supports not (overflow: clip) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+}
+
+.app-shell,
+main,
+.view,
+.hero,
+.hero-copy,
+.workspace,
+.composer,
+.result-column,
+.recent-panel,
+.result-card,
+.empty-result,
+.library-head,
+.library-grid,
+#studio-form,
+#dynamic-controls,
+#special-sections,
+.special-stack,
+.field-stack,
+.field,
+.prompt-field,
+.form-footer {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workspace {
+  width: 100%;
+}
+
+@media (max-width: 780px) {
+  .hero,
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand right"
+      "nav nav";
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 8px;
+    height: auto;
+    margin: 0 -16px;
+    padding: calc(10px + env(safe-area-inset-top)) 16px 9px;
+    background: rgba(13, 10, 8, 0.94);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .brand {
+    grid-area: brand;
+    min-width: 0;
+    justify-self: start;
+  }
+
+  .topbar-right {
+    grid-area: right;
+    margin-left: 0;
+    justify-self: end;
+  }
+
+  .main-nav {
+    grid-area: nav;
+    position: static;
+    inset: auto;
+    order: initial;
+    transform: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 214, 160, 0.1);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .nav-btn {
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 14px;
+    font-size: 13.5px;
+    border-radius: 11px;
+  }
+
+  .result-card,
+  #studio-form,
+  .library-head {
+    scroll-margin-top: 132px;
+  }
+
+  main {
+    padding-bottom: 28px;
+  }
+
+  .toast-region {
+    bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .footer {
+    padding: 18px 2px calc(24px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    margin: 0 -13px;
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+}
