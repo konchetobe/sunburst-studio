@@ -84,10 +84,12 @@ describe("health, auth and catalog", () => {
     assert.equal(wrong.status, 401);
     const good = await callWorker(worker, env, "/api/models");
     assert.equal(good.status, 200);
-    assert.equal(good.json.models.length, 97);
-    assert.deepEqual(good.json.categories.map((c) => [c.id, c.count]), [["image", 17], ["video", 80]]);
-    assert.ok(good.json.featured.includes("marketing-studio/image/sunburst"));
-    assert.equal(good.json.meta.total, 97);
+    assert.equal(good.json.models.length, 109);
+    assert.deepEqual(good.json.categories.map((c) => [c.id, c.count]), [["image", 21], ["video", 88]]);
+    assert.ok(good.json.models.some((m) => m.key === "kling-video/v4.0/text-to-video"));
+    assert.ok(good.json.models.some((m) => m.key === "kling-image/v4.0/edit/series"));
+    assert.equal(good.json.featured.includes("marketing-studio/image/sunburst"), true);
+    assert.equal(good.json.meta.total, 109);
   });
 
   it("requires an access key whenever auth is configured", async () => {

@@ -5406,3 +5406,22 @@ main,
     min-height: 52px;
   }
 }
+
+/* Repeatable numeric list fields (e.g. Kling 4.0 element IDs) */
+.url-row.plain-row input[type="number"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  font-size: 13px;
+  text-align: left;
+}
+
+@media (max-width: 780px) {
+  .url-row.plain-row input[type="number"] {
+    min-height: 46px;
+    padding: 8px 10px;
+    font-size: 16px;
+  }
+}

@@ -83,14 +83,15 @@ function minimalInputFor(schema) {
 }
 
 describe("full Higgsfield catalog", () => {
-  it("contains all 97 documented workflows (17 image, 80 video)", () => {
-    assert.equal(CATALOG_META.total, 97);
-    assert.equal(CATALOG_META.images, 17);
-    assert.equal(CATALOG_META.videos, 80);
-    assert.equal(Object.keys(MODELS).length, 97);
+  it("contains all 109 documented workflows (21 image, 88 video)", () => {
+    assert.equal(CATALOG_META.total, 109);
+    assert.equal(CATALOG_META.images, 21);
+    assert.equal(CATALOG_META.videos, 88);
+    assert.equal(Object.keys(MODELS).length, 109);
     const catalog = publicModels();
-    assert.equal(catalog.models.length, 97);
-    assert.deepEqual(catalog.categories.map((c) => [c.id, c.count]), [["image", 17], ["video", 80]]);
+    assert.equal(catalog.models.length, 109);
+    assert.deepEqual(catalog.categories.map((c) => [c.id, c.count]), [["image", 21], ["video", 88]]);
+    assert.equal(CATALOG_META.families.length, 42);
     assert.ok(catalog.featured.length >= 5);
     const keys = new Set(catalog.models.map((m) => m.key));
     for (const key of [
@@ -113,6 +114,18 @@ describe("full Higgsfield catalog", () => {
       "bytedance/seedance-2.5/video-edit",
       "bytedance/seedance-2.5/video-extend",
       "kling-video/v4.5-preview/finalize-draft",
+      "kling-video/v4.0/text-to-video",
+      "kling-video/v4.0/image-to-video",
+      "kling-video/v4.0/reference-to-video",
+      "kling-video/v4.0/video-edit",
+      "kling-video/v4.0-flash/text-to-video",
+      "kling-video/v4.0-flash/image-to-video",
+      "kling-video/v4.0-flash/reference-to-video",
+      "kling-video/v4.0-flash/video-edit",
+      "kling-image/v4.0/text-to-image",
+      "kling-image/v4.0/text-to-image/series",
+      "kling-image/v4.0/edit",
+      "kling-image/v4.0/edit/series",
       "kling-video/v3.0/pro/text-to-video",
       "kling-video/o3/video-reference",
       "kling-video/omni/first-last-frame",
@@ -185,7 +198,7 @@ describe("full Higgsfield catalog", () => {
   it("every model exposes fields with valid shape and at least one can be validated with minimal input", () => {
     const catalog = publicModels();
     const allowedTypes = new Set([
-      "select", "number", "text", "toggle", "url", "url_list", "string_list",
+      "select", "number", "text", "toggle", "url", "url_list", "string_list", "number_list",
       "image_object_list", "rgb_list", "rgb_object", "multi_prompt_list", "textarea", "json",
     ]);
     const seenFeatures = new Set();
@@ -426,6 +439,10 @@ describe("Seedance, Soul, Recraft, Kling and generic schema validation", () => {
   it("minimal required-field inputs validate for every workflow in the catalog", () => {
     for (const model of Object.values(MODELS)) {
       const input = minimalInputFor(model.inputSchema);
+      if (model.key.endsWith("/reference-to-video")) {
+        const hasRef = input.image_url || (input.image_urls && input.image_urls.length) || (input.video_urls && input.video_urls.length) || (input.elements && input.elements.length);
+        if (!hasRef) input.image_urls = ["https://example.com/file.jpg"];
+      }
       try {
         const out = validateModelInput(model.key, input);
         assert.equal(typeof out, "object", model.key);
@@ -433,5 +450,197 @@ describe("Seedance, Soul, Recraft, Kling and generic schema validation", () => {
         assert.fail(`${model.key} failed minimal validation: ${err.message} (input=${JSON.stringify(input)})`);
       }
     }
+  });
+});
+
+describe("Kling 4.0, Kling 4.0 Flash and Kling Image 4.0", () => {
+  it("exposes Kling 4.0 families with expected fields", () => {
+    const catalog = publicModels();
+    const byKey = Object.fromEntries(catalog.models.map((m) => [m.key, m]));
+    const t2v = byKey["kling-video/v4.0/text-to-video"];
+    assert.equal(t2v.label, "Kling 4.0 · Text to video");
+    assert.equal(t2v.provider, "Kling");
+    assert.deepEqual(
+      t2v.fields.map((f) => [f.name, f.type, f.advanced]),
+      [
+        ["duration", "number", false],
+        ["resolution", "select", false],
+        ["aspect_ratio", "select", false],
+        ["dynamic_range", "select", true],
+      ],
+    );
+    assert.deepEqual(t2v.fields[1].options, ["720p", "1080p", "4k"]);
+    const ref = byKey["kling-video/v4.0/reference-to-video"];
+    const elements = ref.fields.find((f) => f.name === "elements");
+    assert.equal(elements.type, "number_list");
+    assert.equal(elements.itemType, "integer");
+    assert.equal(elements.itemMin, 1);
+    assert.equal(elements.maxItems, 7);
+    assert.deepEqual(ref.fields.find((f) => f.name === "aspect_ratio").options, ["21:9", "16:9", "9:16", "1:1", "adaptive"]);
+
+    const flash = byKey["kling-video/v4.0-flash/text-to-video"];
+    assert.equal(flash.label, "Kling 4.0 Flash · Text to video");
+    assert.deepEqual(flash.fields.find((f) => f.name === "resolution").options, ["720p"]);
+    assert.equal(flash.fields.find((f) => f.name === "duration").max, 20);
+
+    const imgSeries = byKey["kling-image/v4.0/edit/series"];
+    assert.equal(imgSeries.kind, "image");
+    assert.equal(imgSeries.label, "Kling Image 4.0 · Image edit · Series");
+    assert.equal(imgSeries.fields.find((f) => f.name === "series_amount").required, true);
+    assert.deepEqual(imgSeries.fields.find((f) => f.name === "resolution").options, ["2k", "4k", "8k"]);
+    assert.equal(imgSeries.fields.find((f) => f.name === "image_urls").type, "url_list");
+    assert.equal(imgSeries.fields.find((f) => f.name === "image_urls").maxItems, 10);
+  });
+
+  it("validates Kling 4.0 text-to-video, HDR rules and 4K", () => {
+    assert.deepEqual(validateModelInput("kling-video/v4.0/text-to-video", { prompt: "A city" }), {
+      prompt: "A city",
+      duration: 10,
+      resolution: "1080p",
+      aspect_ratio: "16:9",
+      dynamic_range: "sdr",
+    });
+    const hdr = validateModelInput("kling-video/v4.0/text-to-video", {
+      prompt: "A city",
+      duration: 30,
+      resolution: "4k",
+      aspect_ratio: "21:9",
+      dynamic_range: "hdr",
+    });
+    assert.equal(hdr.resolution, "4k");
+    assert.equal(hdr.duration, 30);
+    assert.throws(
+      () => validateModelInput("kling-video/v4.0/text-to-video", { prompt: "hi", resolution: "720p", dynamic_range: "hdr" }),
+      /HDR requires 1080p or 4K/,
+    );
+    assert.throws(() => validateModelInput("kling-video/v4.0/text-to-video", { prompt: "hi", duration: 31 }), ValidationError);
+    assert.throws(() => validateModelInput("kling-video/v4.0/text-to-video", { prompt: "hi", aspect_ratio: "adaptive" }), ValidationError);
+    assert.equal(validateModelInput("kling-video/v4.0/text-to-video", { prompt: "hi", resolution: "1080p", dynamic_range: "hdr" }).dynamic_range, "hdr");
+  });
+
+  it("validates Kling 4.0 image-to-video frames and reference requirements", () => {
+    const i2v = validateModelInput("kling-video/v4.0/image-to-video", {
+      image_url: "https://example.com/first.jpg",
+      image_urls: ["https://example.com/mid1.jpg", "https://example.com/mid2.jpg"],
+      end_image_url: "https://example.com/end.jpg",
+    });
+    assert.equal(i2v.duration, 10);
+    assert.equal(i2v.resolution, "1080p");
+    assert.equal(i2v.image_urls.length, 2);
+    assert.throws(
+      () => validateModelInput("kling-video/v4.0/image-to-video", {
+        image_url: "https://example.com/first.jpg",
+        image_urls: Array.from({ length: 9 }, (_, i) => `https://example.com/m${i}.jpg`),
+      }),
+      ValidationError,
+    );
+    assert.throws(
+      () => validateModelInput("kling-video/v4.0/image-to-video", { image_url: "https://example.com/first.jpg", aspect_ratio: "16:9" }),
+      ValidationError,
+    );
+
+    assert.throws(() => validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi" }), /at least one reference/);
+    assert.throws(
+      () => validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi", image_urls: [] }),
+      /at least one reference/,
+    );
+    const byImage = validateModelInput("kling-video/v4.0/reference-to-video", {
+      prompt: "Use @image_1",
+      image_urls: ["https://example.com/ref.jpg"],
+      aspect_ratio: "adaptive",
+    });
+    assert.equal(byImage.aspect_ratio, "adaptive");
+    const byElements = validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi", elements: [123, 456] });
+    assert.deepEqual(byElements.elements, [123, 456]);
+    const byEnd = validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi", end_image_url: "https://example.com/end.jpg" });
+    assert.equal(byEnd.end_image_url, "https://example.com/end.jpg");
+    assert.throws(() => validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi", elements: [12.5] }), ValidationError);
+    assert.throws(() => validateModelInput("kling-video/v4.0/reference-to-video", { prompt: "hi", image_urls: ["not-url"] }), ValidationError);
+  });
+
+  it("validates Kling 4.0 video edit and Flash workflows", () => {
+    assert.throws(() => validateModelInput("kling-video/v4.0/video-edit", { prompt: "hi" }), ValidationError);
+    const edit = validateModelInput("kling-video/v4.0/video-edit", {
+      prompt: "Edit @video_1",
+      video_url: "https://example.com/source.mp4",
+      video_urls: ["https://example.com/motion.mp4"],
+      elements: [7],
+    });
+    assert.equal(edit.duration, 10);
+    assert.equal(edit.aspect_ratio, "adaptive");
+    assert.deepEqual(edit.elements, [7]);
+    assert.throws(
+      () => validateModelInput("kling-video/v4.0/video-edit", { prompt: "hi", video_url: "https://example.com/v.mp4", elements: Array.from({ length: 8 }, (_, i) => i + 1) }),
+      ValidationError,
+    );
+
+    assert.deepEqual(validateModelInput("kling-video/v4.0-flash/text-to-video", { prompt: "A tram" }), {
+      prompt: "A tram",
+      duration: 10,
+      resolution: "720p",
+      aspect_ratio: "16:9",
+    });
+    assert.throws(() => validateModelInput("kling-video/v4.0-flash/text-to-video", { prompt: "hi", duration: 21 }), ValidationError);
+    assert.throws(() => validateModelInput("kling-video/v4.0-flash/text-to-video", { prompt: "hi", aspect_ratio: "adaptive" }), ValidationError);
+    assert.deepEqual(validateModelInput("kling-video/v4.0-flash/image-to-video", { image_url: "https://example.com/a.jpg" }), {
+      duration: 10,
+      resolution: "720p",
+      image_url: "https://example.com/a.jpg",
+    });
+    assert.throws(() => validateModelInput("kling-video/v4.0-flash/reference-to-video", { prompt: "hi" }), /at least one reference/);
+    const flashRef = validateModelInput("kling-video/v4.0-flash/reference-to-video", {
+      prompt: "hi",
+      image_urls: ["https://example.com/a.jpg"],
+      aspect_ratio: "adaptive",
+    });
+    assert.equal(flashRef.aspect_ratio, "adaptive");
+    assert.equal(flashRef.resolution, "720p");
+    const flashRefByUrl = validateModelInput("kling-video/v4.0-flash/reference-to-video", {
+      prompt: "hi",
+      image_url: "https://example.com/a.jpg",
+    });
+    assert.equal(flashRefByUrl.image_url, "https://example.com/a.jpg");
+    const flashEdit = validateModelInput("kling-video/v4.0-flash/video-edit", {
+      prompt: "Edit it",
+      video_url: "https://example.com/v.mp4",
+    });
+    assert.equal(flashEdit.resolution, "720p");
+    assert.equal(flashEdit.duration, 10);
+  });
+
+  it("validates Kling Image 4.0 single and series image workflows", () => {
+    assert.deepEqual(validateModelInput("kling-image/v4.0/text-to-image", { prompt: "A seaside cafe" }), {
+      prompt: "A seaside cafe",
+      resolution: "2k",
+      aspect_ratio: "auto",
+    });
+    assert.equal(validateModelInput("kling-image/v4.0/text-to-image", { prompt: "hi", resolution: "8k" }).resolution, "8k");
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image", { prompt: "   " }), ValidationError);
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image", { prompt: "x".repeat(50001) }), ValidationError);
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image", { prompt: "hi", resolution: "1k" }), ValidationError);
+
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image/series", { prompt: "hi" }), ValidationError);
+    const series = validateModelInput("kling-image/v4.0/text-to-image/series", { prompt: "hi", series_amount: 4 });
+    assert.equal(series.series_amount, 4);
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image/series", { prompt: "hi", series_amount: 1 }), ValidationError);
+    assert.throws(() => validateModelInput("kling-image/v4.0/text-to-image/series", { prompt: "hi", series_amount: 11 }), ValidationError);
+
+    assert.throws(() => validateModelInput("kling-image/v4.0/edit", { prompt: "hi" }), ValidationError);
+    assert.throws(() => validateModelInput("kling-image/v4.0/edit", { prompt: "hi", image_urls: [] }), ValidationError);
+    const edit = validateModelInput("kling-image/v4.0/edit", {
+      prompt: "Place @image_1 on stone",
+      image_urls: ["https://example.com/a.png", "https://example.com/b.png"],
+    });
+    assert.equal(edit.image_urls.length, 2);
+    assert.throws(
+      () => validateModelInput("kling-image/v4.0/edit", { prompt: "hi", image_urls: Array.from({ length: 11 }, (_, i) => `https://example.com/${i}.png`) }),
+      ValidationError,
+    );
+    const editSeries = validateModelInput("kling-image/v4.0/edit/series", {
+      prompt: "hi",
+      image_urls: ["https://example.com/a.png"],
+      series_amount: 2,
+    });
+    assert.equal(editSeries.series_amount, 2);
   });
 });

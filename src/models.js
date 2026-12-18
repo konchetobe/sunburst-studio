@@ -231,7 +231,14 @@ function classifyField(name, schema, root, model) {
       return { type: "url_list", mediaKind: mediaKindFor(name, model.workflow) };
     }
     if (itemType === "string") return { type: "string_list" };
-    if (itemType === "integer" || itemType === "number") return { type: "number_list", itemType };
+    if (itemType === "integer" || itemType === "number") {
+      return {
+        type: "number_list",
+        itemType,
+        ...(typeof items.minimum === "number" ? { itemMin: items.minimum } : {}),
+        ...(typeof items.maximum === "number" ? { itemMax: items.maximum } : {}),
+      };
+    }
     return { type: "json" };
   }
   if (type === "object") {
@@ -336,6 +343,9 @@ function buildUiMeta(model) {
       ...(kind.options ? { options: kind.options } : {}),
       ...(kind.mediaKind ? { mediaKind: kind.mediaKind } : {}),
       ...(kind.valueType ? { valueType: kind.valueType, step: kind.step } : {}),
+      ...(kind.itemType ? { itemType: kind.itemType } : {}),
+      ...(typeof kind.itemMin === "number" ? { itemMin: kind.itemMin } : {}),
+      ...(typeof kind.itemMax === "number" ? { itemMax: kind.itemMax } : {}),
       ...(typeof schema.minimum === "number" ? { min: schema.minimum } : {}),
       ...(typeof schema.maximum === "number" ? { max: schema.maximum } : {}),
       ...(typeof schema.minLength === "number" ? { minLength: schema.minLength } : {}),
@@ -539,6 +549,30 @@ function validateValue(rawSchema, value, root, path) {
   return value;
 }
 
+const KLING4_HDR_MODELS = new Set([
+  "kling-video/v4.0/text-to-video",
+  "kling-video/v4.0/image-to-video",
+  "kling-video/v4.0/reference-to-video",
+  "kling-video/v4.0/video-edit",
+]);
+
+const KLING4_REFERENCE_RULES = new Map([
+  [
+    "kling-video/v4.0/reference-to-video",
+    { fields: ["image_url", "image_urls", "end_image_url", "video_urls", "elements"], field: "image_urls" },
+  ],
+  [
+    "kling-video/v4.0-flash/reference-to-video",
+    { fields: ["image_url", "image_urls", "video_urls"], field: "image_urls" },
+  ],
+]);
+
+function hasReferenceValue(value) {
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value.length > 0;
+  return value !== undefined && value !== null;
+}
+
 /**
  * Validate and normalize a model input against the workflow's documented JSON schema.
  * Defaults are filled in, const fields are inserted, unknown fields are rejected.
@@ -599,6 +633,26 @@ export function validateModelInput(modelKey, rawInput) {
           "image_urls",
         );
       }
+    }
+  }
+
+  if (
+    model.endpointId &&
+    KLING4_HDR_MODELS.has(model.endpointId) &&
+    out.dynamic_range === "hdr" &&
+    !["1080p", "4k"].includes(out.resolution)
+  ) {
+    throw new ValidationError("HDR requires 1080p or 4K resolution.", "resolution");
+  }
+
+  const referenceRule = model.endpointId ? KLING4_REFERENCE_RULES.get(model.endpointId) : null;
+  if (referenceRule) {
+    const hasReference = referenceRule.fields.some((field) => hasReferenceValue(out[field]));
+    if (!hasReference) {
+      throw new ValidationError(
+        `Provide at least one reference: ${referenceRule.fields.join(", ")}.`,
+        referenceRule.field,
+      );
     }
   }
 

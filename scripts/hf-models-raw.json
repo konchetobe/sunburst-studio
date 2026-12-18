@@ -1833,6 +1833,296 @@
     "family_title": "Z-Image Turbo API"
   },
   {
+    "workflow": "Text to image",
+    "doc_url": "https://open.higgsfield.ai/models/kling-image/v4.0/text-to-image/api-reference",
+    "endpoint_id": "kling-image/v4.0/text-to-image",
+    "endpoint_url": "https://api.higgsfield.ai/kling-image/v4.0/text-to-image",
+    "title": "Kling Image 4.0 \u2014 Text to image API",
+    "description": "Generate detailed images from text with Kling Image 4.0 in 2K, 4K or native 8K \u2014 single image.",
+    "usage_notes": [
+      "resolution: 2k, 4k or 8k (default 2k).",
+      "aspect_ratio: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 or auto (default auto).",
+      "prompt: 1\u201350,000 characters; must contain non-whitespace text."
+    ],
+    "input_schema": {
+      "type": "object",
+      "title": "Kling Image 4.0 Text to Image",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "pattern": "\\S",
+          "minLength": 1,
+          "maxLength": 50000
+        },
+        "resolution": {
+          "enum": [
+            "2k",
+            "4k",
+            "8k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "2k"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "21:9",
+            "auto"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "image",
+    "family_doc": "https://open.higgsfield.ai/models/kling-image/v4.0/text-to-image",
+    "family_title": "Kling Image 4.0 API"
+  },
+  {
+    "workflow": "Text to image \u00b7 Series",
+    "doc_url": "https://open.higgsfield.ai/models/kling-image/v4.0/text-to-image/series/api-reference",
+    "endpoint_id": "kling-image/v4.0/text-to-image/series",
+    "endpoint_url": "https://api.higgsfield.ai/kling-image/v4.0/text-to-image/series",
+    "title": "Kling Image 4.0 \u2014 Text to image \u2014 Series API",
+    "description": "Generate detailed images from text with Kling Image 4.0 in 2K, 4K or native 8K \u2014 a coordinated series of 2\u201310 related images.",
+    "usage_notes": [
+      "resolution: 2k, 4k or 8k (default 2k).",
+      "aspect_ratio: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 or auto (default auto).",
+      "prompt: 1\u201350,000 characters; must contain non-whitespace text.",
+      "series_amount is required: integer 2\u201310; total price is series_amount \u00d7 price per image."
+    ],
+    "input_schema": {
+      "type": "object",
+      "title": "Kling Image 4.0 Text to Image Series",
+      "required": [
+        "prompt",
+        "series_amount"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "pattern": "\\S",
+          "minLength": 1,
+          "maxLength": 50000
+        },
+        "resolution": {
+          "enum": [
+            "2k",
+            "4k",
+            "8k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "2k"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "21:9",
+            "auto"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "auto"
+        },
+        "series_amount": {
+          "type": "integer",
+          "title": "Series amount",
+          "minimum": 2,
+          "maximum": 10,
+          "description": "Number of related images to generate. Charged per image."
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "image",
+    "family_doc": "https://open.higgsfield.ai/models/kling-image/v4.0/text-to-image/series",
+    "family_title": "Kling Image 4.0 API"
+  },
+  {
+    "workflow": "Image edit",
+    "doc_url": "https://open.higgsfield.ai/models/kling-image/v4.0/edit/api-reference",
+    "endpoint_id": "kling-image/v4.0/edit",
+    "endpoint_url": "https://api.higgsfield.ai/kling-image/v4.0/edit",
+    "title": "Kling Image 4.0 \u2014 Image edit API",
+    "description": "Edit an image with a prompt and up to 10 references, adjusting composition, subjects or visual style at 2K\u20138K.",
+    "usage_notes": [
+      "resolution: 2k, 4k or 8k (default 2k).",
+      "aspect_ratio: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 or auto (default auto).",
+      "prompt: 1\u201350,000 characters; must contain non-whitespace text.",
+      "image_urls is required: 1\u201310 public image URLs. JPG/PNG, up to 30 MB, dimensions at least 300 px and aspect ratio 2:5 to 5:2. Reference as @image_1, @image_2, etc."
+    ],
+    "input_schema": {
+      "type": "object",
+      "title": "Kling Image 4.0 Image Edit",
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "pattern": "\\S",
+          "minLength": 1,
+          "maxLength": 50000
+        },
+        "resolution": {
+          "enum": [
+            "2k",
+            "4k",
+            "8k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "2k"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "21:9",
+            "auto"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "auto"
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "title": "Reference images",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "JPG/PNG, up to 30 MB, dimensions at least 300 px and aspect ratio 2:5 to 5:2. Reference as @image_1, @image_2, etc."
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "image",
+    "family_doc": "https://open.higgsfield.ai/models/kling-image/v4.0/edit",
+    "family_title": "Kling Image 4.0 API"
+  },
+  {
+    "workflow": "Image edit \u00b7 Series",
+    "doc_url": "https://open.higgsfield.ai/models/kling-image/v4.0/edit/series/api-reference",
+    "endpoint_id": "kling-image/v4.0/edit/series",
+    "endpoint_url": "https://api.higgsfield.ai/kling-image/v4.0/edit/series",
+    "title": "Kling Image 4.0 \u2014 Image edit \u2014 Series API",
+    "description": "Edit images with a prompt and up to 10 references to produce a coordinated series of 2\u201310 images at 2K\u20138K.",
+    "usage_notes": [
+      "resolution: 2k, 4k or 8k (default 2k).",
+      "aspect_ratio: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9 or auto (default auto).",
+      "prompt: 1\u201350,000 characters; must contain non-whitespace text.",
+      "image_urls is required: 1\u201310 public image URLs.",
+      "series_amount is required: integer 2\u201310; total price is series_amount \u00d7 price per image."
+    ],
+    "input_schema": {
+      "type": "object",
+      "title": "Kling Image 4.0 Image Edit Series",
+      "required": [
+        "prompt",
+        "image_urls",
+        "series_amount"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "pattern": "\\S",
+          "minLength": 1,
+          "maxLength": 50000
+        },
+        "resolution": {
+          "enum": [
+            "2k",
+            "4k",
+            "8k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "2k"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "21:9",
+            "auto"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "auto"
+        },
+        "series_amount": {
+          "type": "integer",
+          "title": "Series amount",
+          "minimum": 2,
+          "maximum": 10,
+          "description": "Number of related images to generate. Charged per image."
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "title": "Reference images",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "JPG/PNG, up to 30 MB, dimensions at least 300 px and aspect ratio 2:5 to 5:2. Reference as @image_1, @image_2, etc."
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "image",
+    "family_doc": "https://open.higgsfield.ai/models/kling-image/v4.0/edit/series",
+    "family_title": "Kling Image 4.0 API"
+  },
+  {
     "workflow": "Motion transfer",
     "doc_url": "https://docs.higgsfield.ai/docs/models/genjutsu/motion-transfer.md",
     "endpoint_id": "higgsfield/genjutsu/motion-transfer/v1.0",
@@ -2847,6 +3137,798 @@
     "kind": "video",
     "family_doc": "https://docs.higgsfield.ai/docs/models/kling-4-5-preview.md",
     "family_title": "Kling 4.5 Preview API"
+  },
+  {
+    "workflow": "Text to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0/text-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0/text-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0/text-to-video",
+    "title": "Kling 4.0 \u2014 Text to video API",
+    "description": "Generate a video from a text prompt with Kling 4.0, up to 30 seconds in 720p, 1080p or 4K SDR/HDR.",
+    "usage_notes": [
+      "duration: integer 3\u201330 seconds (default 10).",
+      "resolution: 720p, 1080p or 4k (default 1080p).",
+      "dynamic_range: sdr or hdr; HDR requires 1080p or 4K.",
+      "aspect_ratio: 21:9, 16:9, 9:16 or 1:1 (adaptive is not supported)."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 30
+        },
+        "resolution": {
+          "enum": [
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "1080p"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "16:9"
+        },
+        "dynamic_range": {
+          "enum": [
+            "sdr",
+            "hdr"
+          ],
+          "type": "string",
+          "title": "Dynamic range",
+          "default": "sdr",
+          "description": "HDR requires 1080p or 4K and adds $0.047 or $0.078 per second of output video, respectively, after base-price discounts."
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "dynamic_range"
+            ],
+            "properties": {
+              "dynamic_range": {
+                "const": "hdr"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "1080p",
+                  "4k"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0/text-to-video",
+    "family_title": "Kling 4.0 API"
+  },
+  {
+    "workflow": "Image to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0/image-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0/image-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0/image-to-video",
+    "title": "Kling 4.0 \u2014 Image to video API",
+    "description": "Animate a required first frame, optionally guiding the sequence with up to 8 middle frames and an end frame.",
+    "usage_notes": [
+      "image_url is the required first frame.",
+      "image_urls holds up to 8 middle frames; end_image_url is optional.",
+      "No aspect_ratio field \u2014 framing comes from the input frames.",
+      "dynamic_range: sdr or hdr; HDR requires 1080p or 4K."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "image_url"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt"
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 30
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "First frame",
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 8,
+          "title": "Middle frames",
+          "description": "Intermediate frames between the first and end frames. Up to 8 images."
+        },
+        "resolution": {
+          "enum": [
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "1080p"
+        },
+        "dynamic_range": {
+          "enum": [
+            "sdr",
+            "hdr"
+          ],
+          "type": "string",
+          "title": "Dynamic range",
+          "default": "sdr",
+          "description": "HDR requires 1080p or 4K and adds $0.047 or $0.078 per second of output video, respectively, after base-price discounts."
+        },
+        "end_image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "End frame",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "dynamic_range"
+            ],
+            "properties": {
+              "dynamic_range": {
+                "const": "hdr"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "1080p",
+                  "4k"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0/image-to-video",
+    "family_title": "Kling 4.0 API"
+  },
+  {
+    "workflow": "Reference to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0/reference-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0/reference-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0/reference-to-video",
+    "title": "Kling 4.0 \u2014 Reference to video API",
+    "description": "Generate a new video guided by reference images, reference videos or elements, addressed in prompts with @image_1 / @video_1.",
+    "usage_notes": [
+      "A prompt alone is not enough: provide at least one of image_url, image_urls, end_image_url, video_urls or elements.",
+      "image_urls accepts up to 10 images; video_urls up to 5 reference videos; elements up to 7 IDs.",
+      "Reference videos are trimmed to their first 30 seconds; each URL has a 2 GiB limit.",
+      "dynamic_range: sdr or hdr; HDR requires 1080p or 4K."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 30
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "maxItems": 7,
+          "title": "Element IDs",
+          "description": "Optional Kling element IDs (positive integers) that belong to the requesting account. Up to 7."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Reference image (single)",
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "title": "Reference images"
+        },
+        "resolution": {
+          "enum": [
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "1080p"
+        },
+        "video_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 5,
+          "title": "Reference videos"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1",
+            "adaptive"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "adaptive"
+        },
+        "dynamic_range": {
+          "enum": [
+            "sdr",
+            "hdr"
+          ],
+          "type": "string",
+          "title": "Dynamic range",
+          "default": "sdr",
+          "description": "HDR requires 1080p or 4K and adds $0.047 or $0.078 per second of output video, respectively, after base-price discounts."
+        },
+        "end_image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "End frame",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "dynamic_range"
+            ],
+            "properties": {
+              "dynamic_range": {
+                "const": "hdr"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "1080p",
+                  "4k"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0/reference-to-video",
+    "family_title": "Kling 4.0 API"
+  },
+  {
+    "workflow": "Video edit",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0/video-edit/api-reference",
+    "endpoint_id": "kling-video/v4.0/video-edit",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0/video-edit",
+    "title": "Kling 4.0 \u2014 Video edit API",
+    "description": "Edit an existing source video from a text instruction, optionally guided by reference images, videos or elements.",
+    "usage_notes": [
+      "video_url is the required source video; video_urls are additional reference videos (not a replacement).",
+      "The source is addressed as @video_1; reference videos start at @video_2 and reference images at @image_1.",
+      "duration controls output length (3\u201330s) and is not copied from the source.",
+      "dynamic_range: sdr or hdr; HDR requires 1080p or 4K."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt",
+        "video_url"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 30
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "maxItems": 7,
+          "title": "Element IDs",
+          "description": "Optional Kling element IDs (positive integers) that belong to the requesting account. Up to 7."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Reference image (single)",
+          "minLength": 1
+        },
+        "video_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Video to edit",
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "title": "Reference images"
+        },
+        "resolution": {
+          "enum": [
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "1080p"
+        },
+        "video_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 5,
+          "title": "Reference videos"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1",
+            "adaptive"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "adaptive"
+        },
+        "dynamic_range": {
+          "enum": [
+            "sdr",
+            "hdr"
+          ],
+          "type": "string",
+          "title": "Dynamic range",
+          "default": "sdr",
+          "description": "HDR requires 1080p or 4K and adds $0.047 or $0.078 per second of output video, respectively, after base-price discounts."
+        },
+        "end_image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "End frame",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "dynamic_range"
+            ],
+            "properties": {
+              "dynamic_range": {
+                "const": "hdr"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "resolution"
+            ],
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "1080p",
+                  "4k"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0/video-edit",
+    "family_title": "Kling 4.0 API"
+  },
+  {
+    "workflow": "Text to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/text-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0-flash/text-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0-flash/text-to-video",
+    "title": "Kling 4.0 Flash \u2014 Text to video API",
+    "description": "Fast Kling 4.0 text-to-video at 720p, 3\u201320 seconds.",
+    "usage_notes": [
+      "duration: integer 3\u201320 seconds (default 10).",
+      "resolution is fixed to 720p.",
+      "aspect_ratio: 21:9, 16:9, 9:16 or 1:1 (default 16:9)."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 20,
+          "description": "Requested output duration in seconds, from 3 to 20."
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "720p"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "16:9"
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/text-to-video",
+    "family_title": "Kling 4.0 Flash API"
+  },
+  {
+    "workflow": "Image to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/image-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0-flash/image-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0-flash/image-to-video",
+    "title": "Kling 4.0 Flash \u2014 Image to video API",
+    "description": "Fast Kling 4.0 image-to-video at 720p: animate a required first frame for 3\u201320 seconds.",
+    "usage_notes": [
+      "duration: integer 3\u201320 seconds (default 10).",
+      "resolution is fixed to 720p.",
+      "image_url is the required first frame.",
+      "prompt is optional."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "image_url"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "default": ""
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 20,
+          "description": "Requested output duration in seconds, from 3 to 20."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "First frame",
+          "minLength": 1
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "720p"
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/image-to-video",
+    "family_title": "Kling 4.0 Flash API"
+  },
+  {
+    "workflow": "Reference to video",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/reference-to-video/api-reference",
+    "endpoint_id": "kling-video/v4.0-flash/reference-to-video",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0-flash/reference-to-video",
+    "title": "Kling 4.0 Flash \u2014 Reference to video API",
+    "description": "Fast Kling 4.0 reference-to-video at 720p, guided by images or reference videos for 3\u201320 seconds.",
+    "usage_notes": [
+      "duration: integer 3\u201320 seconds (default 10).",
+      "resolution is fixed to 720p.",
+      "Requires at least one of image_url, non-empty image_urls or non-empty video_urls.",
+      "image_urls accepts up to 10 images; video_urls up to 5 reference videos.",
+      "aspect_ratio includes adaptive and defaults to 16:9."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 20,
+          "description": "Requested output duration in seconds, from 3 to 20."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Reference image (single)",
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "title": "Reference images"
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "720p"
+        },
+        "video_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 5,
+          "title": "Reference videos"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1",
+            "adaptive"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "16:9"
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/reference-to-video",
+    "family_title": "Kling 4.0 Flash API"
+  },
+  {
+    "workflow": "Video edit",
+    "doc_url": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/video-edit/api-reference",
+    "endpoint_id": "kling-video/v4.0-flash/video-edit",
+    "endpoint_url": "https://api.higgsfield.ai/kling-video/v4.0-flash/video-edit",
+    "title": "Kling 4.0 Flash \u2014 Video edit API",
+    "description": "Fast Kling 4.0 video editing at 720p from a text instruction and a required source video, for 3\u201320 seconds.",
+    "usage_notes": [
+      "duration: integer 3\u201320 seconds (default 10).",
+      "resolution is fixed to 720p.",
+      "video_url is the required source; video_urls are optional reference videos.",
+      "image_urls accepts up to 10 reference images; video_urls up to 5."
+    ],
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt",
+        "video_url"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "title": "Prompt",
+          "minLength": 1
+        },
+        "duration": {
+          "type": "integer",
+          "title": "Duration",
+          "default": 10,
+          "minimum": 3,
+          "maximum": 20,
+          "description": "Requested output duration in seconds, from 3 to 20."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Reference image (single)",
+          "minLength": 1
+        },
+        "video_url": {
+          "type": "string",
+          "format": "uri",
+          "title": "Video to edit",
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 10,
+          "title": "Reference images"
+        },
+        "resolution": {
+          "enum": [
+            "720p"
+          ],
+          "type": "string",
+          "title": "Resolution",
+          "default": "720p"
+        },
+        "video_urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1
+          },
+          "maxItems": 5,
+          "title": "Reference videos"
+        },
+        "aspect_ratio": {
+          "enum": [
+            "21:9",
+            "16:9",
+            "9:16",
+            "1:1",
+            "adaptive"
+          ],
+          "type": "string",
+          "title": "Aspect ratio",
+          "default": "16:9"
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_error": null,
+    "has_quick_start_curl": true,
+    "kind": "video",
+    "family_doc": "https://open.higgsfield.ai/models/kling-video/v4.0-flash/video-edit",
+    "family_title": "Kling 4.0 Flash API"
   },
   {
     "workflow": "Pro text to video",

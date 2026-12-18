@@ -1,7 +1,7 @@
 # Sunburst Studio
 
-A mobile-first web studio that exposes **every Higgsfield image and video workflow** — all
-**97 documented workflows** (17 image, 80 video across 39 model families) — through one
+A mobile-first web studio that exposes **every Higgsfield image and video workflow** —
+**109 documented workflows** (21 image, 88 video across 42 model families) — through one
 schema-driven interface, designed to run entirely on the **Cloudflare free tier** (Workers + Static
 Assets + D1 + R2 + Cron Trigger).
 
@@ -12,15 +12,18 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
 ## What it does
 
 - **Complete Higgsfield catalog**
-  - 17 image workflows: SOUL, SOUL V2, SOUL Cinema, Soul ID character training, Marketing Studio
+  - 21 image workflows: SOUL, SOUL V2, SOUL Cinema, Soul ID character training, Marketing Studio
     Image (2.0 Alpha, 2.5 Flare, 2.5 Sunburst), Ads Studio, Grok Image 2.0, Recraft V4.1 (4 variants),
-    Qwen Image 3 (text-to-image / edit), Ideogram 4.0, Z-Image Turbo.
-  - 80 video workflows: Genjutsu (motion transfer / object swap / restyle), Seedance 2.0 and 2.5
-    (text / image / reference / edit / extend), Kling 4.5 Preview, Kling 2.5 Turbo, Kling 2.6,
-    Kling 3.0, Kling motion control, Kling O3, Kling Omni, Happy Horse 1.0 / 1.1, Happy Wan, Happy
-    Wan Prime, Wan 3.0 / 3.0 Prime, Wan 2.6 / 2.7, Cinema Studio 4.0, LTX-2.5, MiniMax H3, Hailuo
-    2.3, PixVerse V6 and Grok Imagine Video 1.5.
-  - Searchable, filterable model picker (All / Image / Video) with popular quick picks and 97
+    Qwen Image 3 (text-to-image / edit), Ideogram 4.0, Z-Image Turbo, and **Kling Image 4.0**
+    (text-to-image, text-to-image series, image edit, image edit series at 2K/4K/8K).
+  - 88 video workflows: Genjutsu (motion transfer / object swap / restyle), Seedance 2.0 and 2.5
+    (text / image / reference / edit / extend), **Kling 4.0** (text-to-video, image-to-video with
+    middle/end frames, reference-to-video, video edit; 3–30s, 720p/1080p/4K, SDR/HDR),
+    **Kling 4.0 Flash** (all four workflows, 3–20s at 720p), Kling 4.5 Preview, Kling 2.5 Turbo,
+    Kling 2.6, Kling 3.0, Kling motion control, Kling O3, Kling Omni, Happy Horse 1.0 / 1.1, Happy
+    Wan, Happy Wan Prime, Wan 3.0 / 3.0 Prime, Wan 2.6 / 2.7, Cinema Studio 4.0, LTX-2.5, MiniMax
+    H3, Hailuo 2.3, PixVerse V6 and Grok Imagine Video 1.5.
+  - Searchable, filterable model picker (All / Image / Video) with popular quick picks and 109
     workflow entries grouped by family.
 - **Schema-driven forms**
   - Controls are generated from each workflow's documented *Complete JSON schema*: prompts, selects,
@@ -75,12 +78,14 @@ The catalog is generated from the official Higgsfield docs:
 
 - `https://docs.higgsfield.ai/docs/models/image-generation.md`
 - `https://docs.higgsfield.ai/docs/models/video-generation.md`
+- `https://open.higgsfield.ai/models/...` for the newer **Kling 4.0**, **Kling 4.0 Flash** and
+  **Kling Image 4.0** workflows (not yet listed in the docs index).
 - Each linked family page → its workflow pages → each workflow's **Endpoint ID**, usage notes and
   **Complete JSON schema**.
 
 Files:
 
-- `scripts/hf-models-raw.json` — parsed source data for all 97 workflows.
+- `scripts/hf-models-raw.json` — parsed source data for all 109 workflows.
 - `scripts/build-catalog.mjs` — normalizes names/providers/features and writes the generated module.
 - `src/model-catalog.generated.js` — generated catalog imported by the Worker.
 
@@ -160,7 +165,7 @@ sunburst-studio/
 │   └── favicon.svg
 ├── src/
 │   ├── worker.js                # fetch + scheduled handlers, D1/R2, webhooks, media proxy
-│   ├── models.js                # 97-model registry, UI metadata, JSON-schema validation
+│   ├── models.js                # 109-model registry, UI metadata, JSON-schema validation
 │   ├── higgsfield.js            # API calls, presets, Soul ID lifecycle, webhook verification
 │   └── model-catalog.generated.js  # auto-generated from scripts/hf-models-raw.json
 ├── scripts/
@@ -171,7 +176,7 @@ sunburst-studio/
 │   └── 0002_access_keys.sql      # D1 schema (hashed access keys)
 ├── test/
 │   ├── helpers.js               # in-memory D1 / R2 / fetch fakes + webhook signer
-│   ├── models.test.js           # all 97 workflows: schema, UI metadata, validation
+│   ├── models.test.js           # all 109 workflows: schema, UI metadata, validation
 │   ├── higgsfield.test.js
 │   └── worker.test.js           # routes, presets, Soul ID, Restyle, uploads, webhooks, cron
 ├── wrangler.jsonc
@@ -280,7 +285,7 @@ prefixes, expire optionally, and can be revoked instantly.
 | `GET /api/admin/keys` | **Admin only.** List generated keys (label, prefix, role, status, expiry, last used, creator) and bootstrap notes. Secrets/hashes are never returned. |
 | `POST /api/admin/keys` | **Admin only.** Body `{ label, role?: "member"\|"admin", expiresInDays?: 1–3650\|null }` → `201 { key, secret }`; `secret` is shown only in this response. |
 | `POST /api/admin/keys/:id/revoke` | **Admin only.** Revokes a generated key immediately (cannot revoke the key currently in use). |
-| `GET /api/models` | Full UI catalog: 97 workflows with prompt metadata, normalized field descriptors, notes and features. |
+| `GET /api/models` | Full UI catalog: 109 workflows with prompt metadata, normalized field descriptors, notes and features. |
 | `GET /api/presets` | Proxied, paginated live Marketing Studio Ads preset catalog. |
 | `GET /api/presets?catalog=genjutsu-restyle` | Proxied live Genjutsu Restyle style catalog. |
 | `POST /api/uploads` | Raw media body (`image/jpeg|png|webp|gif` ≤ 10 MB, `video/mp4` ≤ 95 MB with Content-Length, `audio/wav|x-wav|mpeg|mp3` ≤ 25 MB; `X-Filename` URL-encoded) → `{ id, url, contentType, size, filename }`. |
@@ -366,12 +371,15 @@ npm test
 node --test test/*.test.js
 ```
 
-58 tests cover:
+63 tests cover:
 
-- full 97-workflow catalog presence, UI field types, features and strict schema validation — including
+- full 109-workflow catalog presence, UI field types, features and strict schema validation — including
   minimal valid input checks for every workflow;
 - Marketing Studio preset rules across all three variants, Seedance, Soul ID nested `input_images`,
   Recraft RGB palettes, Kling multi-prompt/elements, const fields and UUID normalization;
+- Kling 4.0 / 4.0 Flash / Kling Image 4.0: 4K and HDR rules, frame limits (8 middle frames), reference
+  requirements (images, videos, elements), integer element-ID lists, Flash 720p/20s limits, series
+  amounts and image edit reference limits;
 - Higgsfield request/error mapping, preset pagination, Restyle presets and Soul ID lifecycle;
 - Standard Webhooks signing/verification (stale timestamps, tampered bodies, multiple signatures);
 - admin access keys: bootstrap admin, legacy member key, member/admin key creation, one-time secret
@@ -383,9 +391,10 @@ node --test test/*.test.js
   Cron reconciliation.
 
 A separate jsdom smoke test (run during development) exercised the real front-end controller:
-boot, catalog dialog (97 entries, filters, search), model switching, form rendering for Seedance /
-Soul ID / Restyle / Kling, exact payload submission, preset loading, the Save-key/remember flow,
-admin key creation/copy/revoke, and member-role UI gating.
+boot, catalog dialog (109 entries, filters, search), model switching, form rendering for Seedance /
+Soul ID / Restyle / Kling / Kling 4.0 / Kling Image 4.0, exact payload submission, repeatable
+number-ID lists, preset loading, the Save-key/remember flow, admin key creation/copy/revoke, and
+member-role UI gating.
 
 No live Higgsfield generations were executed during development (no `HF_API_KEY` available in that
 environment). Deploying and generating against your account is the final verification step.
@@ -400,7 +409,11 @@ environment). Deploying and generating against your account is the final verific
   - `https://docs.higgsfield.ai/docs/models.md`
 - Model & workflow pages: 39 family pages and 97 workflow pages under
   `https://docs.higgsfield.ai/docs/models/…` (each workflow's Endpoint ID, usage notes and Complete
-  JSON schema were parsed into `scripts/hf-models-raw.json`).
+  JSON schema were parsed into `scripts/hf-models-raw.json`), plus 12 newer workflows at
+  `https://open.higgsfield.ai/models/`:
+  `kling-video/v4.0/{text-to-video,image-to-video,reference-to-video,video-edit}`,
+  `kling-video/v4.0-flash/{text-to-video,image-to-video,reference-to-video,video-edit}` and
+  `kling-image/v4.0/{text-to-image,text-to-image/series,edit,edit/series}`.
 - Shared docs: `https://docs.higgsfield.ai/docs/llms.txt` → `authentication`, `concepts/requests`,
   `concepts/polling`, `how-to/webhooks`, `concepts/file-uploads`, `concepts/idempotency`,
   `concepts/errors`, `concepts/rate-limits`, `concepts/billing-and-retention`,

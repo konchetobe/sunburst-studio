@@ -873,6 +873,13 @@ function addCustomDefaults(field) {
     for (let i = 0; i < startCount; i += 1) items.push({ uid: newUid(), value: "" });
     return items;
   }
+  if (field.type === "number_list") {
+    const min = field.minItems ?? 0;
+    const items = [];
+    const startCount = field.required ? Math.max(1, min) : 0;
+    for (let i = 0; i < startCount; i += 1) items.push({ uid: newUid(), value: "" });
+    return items;
+  }
   if (field.type === "multi_prompt_list") {
     const min = field.minItems ?? 0;
     const items = [];
@@ -1049,6 +1056,7 @@ function renderComplexField(field) {
     case "url_list":
     case "image_object_list": return renderUrlListField(field);
     case "string_list": return renderStringListField(field);
+    case "number_list": return renderNumberListField(field);
     case "multi_prompt_list": return renderMultiPromptField(field);
     case "rgb_list": return renderRgbListField(field);
     case "rgb_object": return renderRgbObjectField(field);
@@ -1178,6 +1186,39 @@ function renderStringListField(field) {
     </div>`;
 }
 
+function renderNumberListField(field) {
+  const items = state.complex[field.name] || [];
+  const minItems = field.minItems ?? 0;
+  const maxItems = field.maxItems;
+  const canAdd = maxItems === undefined || items.length < maxItems;
+  const step = field.itemType === "integer" ? "1" : "any";
+  const minAttr = field.itemMin !== undefined ? `min="${field.itemMin}"` : "";
+  const rows = items
+    .map((item) => {
+      const removable = !field.required || items.length > Math.max(1, minItems);
+      return `
+        <div class="url-row plain-row" data-uid="${esc(item.uid)}">
+          <input type="number" inputmode="${field.itemType === "integer" ? "numeric" : "decimal"}" step="${step}" ${minAttr} data-number-input="${esc(field.name)}" data-uid="${esc(item.uid)}" placeholder="${esc(field.description ? shortDesc(field.description, 60) : "Integer value")}" value="${esc(item.value || "")}" aria-label="${esc(field.label)} value" />
+          <div class="url-row-actions">
+            <button type="button" class="icon-action" data-number-remove="${esc(field.name)}" data-uid="${esc(item.uid)}" title="Remove" aria-label="Remove" ${removable ? "" : "hidden"}>${iconSvg("x")}</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+  const emptyText = !items.length ? `<div class="list-empty">No ${esc(field.label.toLowerCase())} added yet.</div>` : "";
+  return `
+    <div class="field-block" data-number-list-block="${esc(field.name)}">
+      <div class="field-label-row">
+        <span class="field-label">${esc(field.label)}${requiredMark(field)}</span>
+        <span class="list-count">${items.length}${maxItems ? ` / ${maxItems}` : ""}</span>
+      </div>
+      ${helpHtmlBlock(field)}
+      <div class="url-list">${rows}</div>
+      ${emptyText}
+      ${canAdd ? `<button type="button" class="url-add-btn" data-number-add="${esc(field.name)}">${iconSvg("plus")} Add ${esc(field.label.replace(/s$/i, ""))}</button>` : ""}
+    </div>`;
+}
+
 function renderMultiPromptField(field) {
   const items = state.complex[field.name] || [];
   const minItems = field.minItems ?? 0;
@@ -1271,12 +1312,19 @@ function rerenderBlock(selector) {
   if (!model) return;
   const old = $(selector);
   if (!old) return;
-  const name = old.dataset.listBlock || old.dataset.stringListBlock || old.dataset.multipromptBlock || old.dataset.rgbListBlock || old.dataset.rgbObjectBlock;
+  const name =
+    old.dataset.listBlock ||
+    old.dataset.stringListBlock ||
+    old.dataset.numberListBlock ||
+    old.dataset.multipromptBlock ||
+    old.dataset.rgbListBlock ||
+    old.dataset.rgbObjectBlock;
   const field = fieldByName(model, name);
   if (!field) return;
   let markup = "";
   if (old.hasAttribute("data-list-block")) markup = renderUrlListField(field);
   else if (old.hasAttribute("data-string-list-block")) markup = renderStringListField(field);
+  else if (old.hasAttribute("data-number-list-block")) markup = renderNumberListField(field);
   else if (old.hasAttribute("data-multiprompt-block")) markup = renderMultiPromptField(field);
   else if (old.hasAttribute("data-rgb-list-block")) markup = renderRgbListField(field);
   else if (old.hasAttribute("data-rgb-object-block")) markup = renderRgbObjectField(field);
@@ -1292,6 +1340,7 @@ function rerenderListField(name) {
   if (!field) return;
   if (field.type === "url_list" || field.type === "image_object_list") rerenderBlock(`[data-list-block="${name}"]`);
   else if (field.type === "string_list") rerenderBlock(`[data-string-list-block="${name}"]`);
+  else if (field.type === "number_list") rerenderBlock(`[data-number-list-block="${name}"]`);
   else if (field.type === "multi_prompt_list") rerenderBlock(`[data-multiprompt-block="${name}"]`);
   else if (field.type === "rgb_list") rerenderBlock(`[data-rgb-list-block="${name}"]`);
   else if (field.type === "rgb_object") rerenderBlock(`[data-rgb-object-block="${name}"]`);
@@ -1869,6 +1918,37 @@ function buildInputForSubmit(model) {
         throw Object.assign(new Error(`${field.label} accepts at most ${field.maxItems} items.`), { field: name });
       }
       input[name] = values;
+      continue;
+    }
+
+    if (field.type === "number_list") {
+      const items = state.complex[name] || [];
+      const rawValues = items.map((item) => String(item.value ?? "").trim()).filter((value) => value !== "");
+      const min = field.minItems ?? (field.required ? 1 : 0);
+      if (!rawValues.length && !field.required) continue;
+      if (rawValues.length < min) {
+        throw Object.assign(new Error(`${field.label} needs at least ${min} ${min === 1 ? "item" : "items"}.`), { field: name });
+      }
+      if (field.maxItems !== undefined && rawValues.length > field.maxItems) {
+        throw Object.assign(new Error(`${field.label} accepts at most ${field.maxItems} items.`), { field: name });
+      }
+      const numbers = rawValues.map((raw, index) => {
+        const value = Number(raw);
+        if (!Number.isFinite(value)) {
+          throw Object.assign(new Error(`${field.label} item ${index + 1} must be a number.`), { field: name });
+        }
+        if (field.itemType === "integer" && !Number.isInteger(value)) {
+          throw Object.assign(new Error(`${field.label} item ${index + 1} must be a whole number.`), { field: name });
+        }
+        if (field.itemMin !== undefined && value < field.itemMin) {
+          throw Object.assign(new Error(`${field.label} item ${index + 1} must be at least ${field.itemMin}.`), { field: name });
+        }
+        if (field.itemMax !== undefined && value > field.itemMax) {
+          throw Object.assign(new Error(`${field.label} item ${index + 1} must be at most ${field.itemMax}.`), { field: name });
+        }
+        return value;
+      });
+      input[name] = numbers;
       continue;
     }
 
@@ -3197,6 +3277,25 @@ function bindEvents() {
       updateSubmitState();
       return;
     }
+    const numberAdd = event.target.closest("[data-number-add]");
+    if (numberAdd) {
+      const name = numberAdd.dataset.numberAdd;
+      const items = state.complex[name] || [];
+      items.push({ uid: newUid(), value: "" });
+      state.complex[name] = items;
+      rerenderListField(name);
+      const inputs = controls.querySelectorAll(`[data-number-input="${name}"]`);
+      inputs[inputs.length - 1]?.focus();
+      return;
+    }
+    const numberRemove = event.target.closest("[data-number-remove]");
+    if (numberRemove) {
+      const { numberRemove: name, uid } = numberRemove.dataset;
+      state.complex[name] = (state.complex[name] || []).filter((item) => item.uid !== uid);
+      rerenderListField(name);
+      updateSubmitState();
+      return;
+    }
     const shotAdd = event.target.closest("[data-shot-add]");
     if (shotAdd) {
       const name = shotAdd.dataset.shotAdd;
@@ -3319,6 +3418,13 @@ function bindEvents() {
     }
     if (target.matches("[data-string-input]")) {
       const name = target.dataset.stringInput;
+      const item = (state.complex[name] || []).find((entry) => entry.uid === target.dataset.uid);
+      if (item) item.value = target.value;
+      if (state.formError) clearFormError();
+      return;
+    }
+    if (target.matches("[data-number-input]")) {
+      const name = target.dataset.numberInput;
       const item = (state.complex[name] || []).find((entry) => entry.uid === target.dataset.uid);
       if (item) item.value = target.value;
       if (state.formError) clearFormError();
