@@ -107,15 +107,223 @@ async function timingSafeEqual(a, b) {
   return bytesEqual(new Uint8Array(da), new Uint8Array(db)) && a.length === b.length;
 }
 
-async function isAuthorized(request, env) {
-  if (!env.APP_ACCESS_KEY) return true;
+function getProvidedKey(request) {
   let provided = request.headers.get("X-App-Key");
   if (!provided) {
     const auth = request.headers.get("Authorization") || "";
     if (auth.startsWith("Bearer ")) provided = auth.slice(7);
   }
-  if (!provided) return false;
-  return timingSafeEqual(provided, env.APP_ACCESS_KEY);
+  if (!provided) return "";
+  return provided.trim();
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function randomKey(role) {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const token = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return `${role === "admin" ? "sba" : "sbm"}_${token}`;
+}
+
+/**
+ * Resolve the caller's access key in this order:
+ *  1. ADMIN_ACCESS_KEY secret → bootstrap admin (can generate content + keys)
+ *  2. APP_ACCESS_KEY secret → legacy member when ADMIN_ACCESS_KEY exists, or admin fallback otherwise
+ *  3. SHA-256 hashed generated key stored in D1 access_keys
+ */
+async function authenticate(request, env) {
+  const provided = getProvidedKey(request);
+  if (!provided) return null;
+  const adminSecret = String(env.ADMIN_ACCESS_KEY || "").trim();
+  const legacySecret = String(env.APP_ACCESS_KEY || "").trim();
+
+  if (adminSecret && (await timingSafeEqual(provided, adminSecret))) {
+    return { role: "admin", keyId: "bootstrap-admin", label: "Admin key", kind: "bootstrap" };
+  }
+  if (legacySecret) {
+    if (adminSecret) {
+      if (await timingSafeEqual(provided, legacySecret)) {
+        return { role: "member", keyId: "legacy-studio", label: "Legacy studio key", kind: "legacy" };
+      }
+    } else if (await timingSafeEqual(provided, legacySecret)) {
+      return { role: "admin", keyId: "bootstrap-admin", label: "Studio admin key", kind: "legacy-admin" };
+    }
+  }
+
+  if (!env.DB) return null;
+  const hash = await sha256Hex(provided);
+  let row;
+  try {
+    row = await env.DB.prepare("SELECT * FROM access_keys WHERE key_hash = ?").bind(hash).first();
+  } catch (err) {
+    console.error("Access key lookup failed", err?.message ?? err);
+    return null;
+  }
+  if (!row || row.revoked_at) return null;
+  const now = Date.now();
+  if (row.expires_at !== null && row.expires_at !== undefined && row.expires_at <= now) return null;
+  if (!row.last_used_at || now - row.last_used_at > 60_000) {
+    try {
+      await env.DB.prepare("UPDATE access_keys SET last_used_at = ? WHERE id = ?")
+        .bind(now, row.id)
+        .run();
+    } catch {
+      /* non-fatal */
+    }
+  }
+  return {
+    role: row.role === "admin" ? "admin" : "member",
+    keyId: row.id,
+    label: row.label,
+    kind: "generated",
+  };
+}
+
+function serializeAccessKey(row, auth) {
+  const now = Date.now();
+  const status = row.revoked_at
+    ? "revoked"
+    : row.expires_at && row.expires_at <= now
+      ? "expired"
+      : "active";
+  return {
+    id: row.id,
+    label: row.label,
+    prefix: row.key_prefix,
+    role: row.role === "admin" ? "admin" : "member",
+    createdAt: row.created_at,
+    createdBy: row.created_by ?? null,
+    createdByLabel: row.created_by_label ?? null,
+    expiresAt: row.expires_at ?? null,
+    lastUsedAt: row.last_used_at ?? null,
+    revokedAt: row.revoked_at ?? null,
+    status,
+    current: Boolean(auth?.keyId && row.id === auth.keyId),
+  };
+}
+
+async function handleAdminKeys(request, env, url, auth, path) {
+  if (!env.DB) return errorResponse(503, "Storage bindings are not configured.", { code: "missing_storage" });
+  const method = request.method;
+
+  if (path === "/api/admin/keys") {
+    if (method === "GET") {
+      const result = await env.DB.prepare(
+        "SELECT * FROM access_keys ORDER BY created_at DESC LIMIT 200",
+      ).all();
+      const rows = result.results || [];
+      return jsonResponse({
+        keys: rows.map((row) => serializeAccessKey(row, auth)),
+        bootstrap: {
+          adminSecretConfigured: Boolean(String(env.ADMIN_ACCESS_KEY || "").trim()),
+          legacyMemberKeyConfigured: Boolean(
+            String(env.ADMIN_ACCESS_KEY || "").trim() && String(env.APP_ACCESS_KEY || "").trim(),
+          ),
+        },
+      });
+    }
+    if (method !== "POST") {
+      return errorResponse(405, "Method not allowed.", { code: "method_not_allowed" }, { Allow: "GET, POST" });
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return errorResponse(400, "Request body must be valid JSON.", { code: "invalid_json" });
+    }
+    if (!isPlainObject(body)) {
+      return errorResponse(400, "Request body must be a JSON object.", { code: "invalid_body" });
+    }
+    const label = String(body.label ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+    if (!label) return errorResponse(400, "Give this key a label so you can recognize it later.", { field: "label" });
+    if (label.length > 60) return errorResponse(400, "Label must be 60 characters or fewer.", { field: "label" });
+    const role = body.role === undefined || body.role === null || body.role === "" ? "member" : body.role;
+    if (role !== "member" && role !== "admin") {
+      return errorResponse(400, "Role must be member or admin.", { field: "role" });
+    }
+    let expiresAt = null;
+    if (body.expiresInDays !== undefined && body.expiresInDays !== null && body.expiresInDays !== "") {
+      const days = Number(body.expiresInDays);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        return errorResponse(400, "Expiry must be between 1 and 3650 days, or never.", { field: "expiresInDays" });
+      }
+      expiresAt = Date.now() + days * 86_400_000;
+    }
+
+    const secret = randomKey(role);
+    const hash = await sha256Hex(secret);
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO access_keys (
+         id, label, key_hash, key_prefix, role, created_by, created_by_label,
+         created_at, expires_at, last_used_at, revoked_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+    )
+      .bind(
+        id,
+        label,
+        hash,
+        secret.slice(0, 10),
+        role,
+        auth.keyId,
+        auth.label,
+        now,
+        expiresAt,
+      )
+      .run();
+    const row = await env.DB.prepare("SELECT * FROM access_keys WHERE id = ?").bind(id).first();
+    const key = row
+      ? serializeAccessKey(row, auth)
+      : {
+          id,
+          label,
+          prefix: secret.slice(0, 10),
+          role,
+          createdAt: now,
+          createdBy: auth.keyId,
+          createdByLabel: auth.label,
+          expiresAt,
+          lastUsedAt: null,
+          revokedAt: null,
+          status: "active",
+          current: false,
+        };
+    return jsonResponse({ key, secret }, 201);
+  }
+
+  const revokeMatch = path.match(/^\/api\/admin\/keys\/([^/]+)\/revoke$/);
+  if (revokeMatch) {
+    if (method !== "POST") {
+      return errorResponse(405, "Method not allowed.", { code: "method_not_allowed" }, { Allow: "POST" });
+    }
+    const id = decodeURIComponent(revokeMatch[1]);
+    if (!isUuid(id)) return errorResponse(404, "Access key not found.", { code: "not_found" });
+    const row = await env.DB.prepare("SELECT * FROM access_keys WHERE id = ?").bind(id).first();
+    if (!row) return errorResponse(404, "Access key not found.", { code: "not_found" });
+    if (row.id === auth.keyId) {
+      return errorResponse(400, "You cannot revoke the key you are currently using.", {
+        code: "cannot_revoke_current",
+      });
+    }
+    if (!row.revoked_at) {
+      const now = Date.now();
+      await env.DB.prepare("UPDATE access_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+        .bind(now, id)
+        .run();
+    }
+    const fresh = await env.DB.prepare("SELECT * FROM access_keys WHERE id = ?").bind(id).first();
+    return jsonResponse({ key: serializeAccessKey(fresh || row, auth) });
+  }
+
+  return errorResponse(404, "Not found.", { code: "not_found" });
 }
 
 function hfErrorResponse(err) {
@@ -895,7 +1103,14 @@ async function handleApi(request, env, ctx, url) {
       ok: true,
       name: "Sunburst Studio",
       configured: Boolean(getApiKey(env)),
-      accessKeyRequired: Boolean(env.APP_ACCESS_KEY),
+      accessKeyRequired: Boolean(
+        String(env.ADMIN_ACCESS_KEY || "").trim() ||
+          String(env.APP_ACCESS_KEY || "").trim() ||
+          env.DB,
+      ),
+      adminKeyConfigured: Boolean(
+        String(env.ADMIN_ACCESS_KEY || "").trim() || String(env.APP_ACCESS_KEY || "").trim(),
+      ),
       webhookConfigured: Boolean(env.HF_WEBHOOK_SECRET),
       storageReady: Boolean(env.DB && env.MEDIA),
     });
@@ -905,8 +1120,25 @@ async function handleApi(request, env, ctx, url) {
     return await handleWebhook(request, env);
   }
 
-  if (!(await isAuthorized(request, env))) {
+  const auth = await authenticate(request, env);
+  if (!auth) {
     return errorResponse(401, "Access key required.", { code: "app_unauthorized" });
+  }
+
+  if (path === "/api/auth/me" && method === "GET") {
+    return jsonResponse({
+      role: auth.role,
+      label: auth.label,
+      keyId: auth.keyId,
+      kind: auth.kind,
+    });
+  }
+
+  if (path === "/api/admin/keys" || path.startsWith("/api/admin/keys/")) {
+    if (auth.role !== "admin") {
+      return errorResponse(403, "Admin access key required.", { code: "admin_required" });
+    }
+    return await handleAdminKeys(request, env, url, auth, path);
   }
 
   if (path === "/api/models" && method === "GET") {

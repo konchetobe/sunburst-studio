@@ -65,13 +65,14 @@ describe("health, auth and catalog", () => {
       name: "Sunburst Studio",
       configured: true,
       accessKeyRequired: true,
+      adminKeyConfigured: true,
       webhookConfigured: false,
       storageReady: true,
     });
     assert.ok(!res.text.includes("key-secret"));
   });
 
-  it("guards the studio API with APP_ACCESS_KEY", async () => {
+  it("guards the studio API with access keys", async () => {
     const env = makeEnv();
     const noKey = await callWorker(worker, env, "/api/models", { auth: false });
     assert.equal(noKey.status, 401);
@@ -89,13 +90,30 @@ describe("health, auth and catalog", () => {
     assert.equal(good.json.meta.total, 97);
   });
 
-  it("allows keyless access when APP_ACCESS_KEY is not set", async () => {
-    const env = makeEnv({ APP_ACCESS_KEY: undefined });
+  it("requires an access key whenever auth is configured", async () => {
+    const env = makeEnv({ ADMIN_ACCESS_KEY: undefined, APP_ACCESS_KEY: undefined });
     const res = await callWorker(worker, env, "/api/models", { auth: false });
-    assert.equal(res.status, 200);
-    assert.equal(res.json.models.length, 97);
-    assert.ok(res.json.models.some((m) => m.key === "marketing-studio/image/sunburst"));
-    assert.ok(res.json.models.some((m) => m.endpointId === "higgsfield-ai/soul/standard"));
+    assert.equal(res.status, 401);
+    assert.equal(res.json.code, "app_unauthorized");
+  });
+
+  it("treats APP_ACCESS_KEY as legacy member when ADMIN_ACCESS_KEY is present", async () => {
+    const env = makeEnv({ ADMIN_ACCESS_KEY: "admin-secret", APP_ACCESS_KEY: "studio-key" });
+    const admin = await callWorker(worker, env, "/api/auth/me", { headers: { "X-App-Key": "admin-secret" } });
+    assert.equal(admin.status, 200);
+    assert.equal(admin.json.role, "admin");
+    assert.equal(admin.json.keyId, "bootstrap-admin");
+    const legacy = await callWorker(worker, env, "/api/auth/me", { headers: { "X-App-Key": "studio-key" } });
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.json.role, "member");
+    assert.equal(legacy.json.keyId, "legacy-studio");
+    // Legacy member can still generate content.
+    const models = await callWorker(worker, env, "/api/models", { headers: { "X-App-Key": "studio-key" } });
+    assert.equal(models.status, 200);
+    // But cannot manage keys.
+    const keys = await callWorker(worker, env, "/api/admin/keys", { headers: { "X-App-Key": "studio-key" } });
+    assert.equal(keys.status, 403);
+    assert.equal(keys.json.code, "admin_required");
   });
 
   it("returns 404 for unknown API routes and 405 for wrong methods", async () => {
@@ -104,6 +122,191 @@ describe("health, auth and catalog", () => {
     const wrong = await callWorker(worker, env, "/api/jobs", { method: "DELETE" });
     assert.equal(wrong.status, 405);
     assert.equal(wrong.headers.get("allow"), "GET, POST");
+  });
+});
+
+describe("admin access keys", () => {
+  it("lets admins create member/admin keys, generates content with both, and revokes access", async () => {
+    const env = makeEnv();
+    let submitCount = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/marketing-studio/image/sunburst") {
+        submitCount += 1;
+        return queued(`req-key-job-${submitCount}`);
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+
+    const me = await callWorker(worker, env, "/api/auth/me");
+    assert.equal(me.status, 200);
+    assert.equal(me.json.role, "admin");
+    assert.equal(me.json.keyId, "bootstrap-admin");
+
+    const created = await callWorker(worker, env, "/api/admin/keys", {
+      method: "POST",
+      body: { label: "Designer Ana", role: "member", expiresInDays: 30 },
+    });
+    assert.equal(created.status, 201);
+    const memberSecret = created.json.secret;
+    const memberKey = created.json.key;
+    assert.match(memberSecret, /^sbm_[A-Za-z0-9_-]{32}$/);
+    assert.equal(memberKey.prefix, memberSecret.slice(0, 10));
+    assert.equal(memberKey.role, "member");
+    assert.equal(memberKey.status, "active");
+    assert.equal(memberKey.label, "Designer Ana");
+    assert.ok(memberKey.expiresAt > Date.now());
+
+    const storedRow = env.DB.accessKeys.get(memberKey.id);
+    assert.equal(storedRow.key_hash.length, 64);
+    assert.notEqual(storedRow.key_hash, memberSecret);
+    assert.ok(!JSON.stringify(storedRow).includes(memberSecret));
+
+    const list = await callWorker(worker, env, "/api/admin/keys");
+    assert.equal(list.status, 200);
+    assert.equal(list.json.keys.length, 1);
+    assert.ok(!list.text.includes(memberSecret));
+    assert.ok(!list.text.includes(storedRow.key_hash));
+    assert.equal(list.json.bootstrap.adminSecretConfigured, true);
+
+    const memberMe = await callWorker(worker, env, "/api/auth/me", {
+      auth: false,
+      headers: { "X-App-Key": memberSecret },
+    });
+    assert.equal(memberMe.status, 200);
+    assert.deepEqual(
+      { role: memberMe.json.role, label: memberMe.json.label, keyId: memberMe.json.keyId, kind: memberMe.json.kind },
+      { role: "member", label: "Designer Ana", keyId: memberKey.id, kind: "generated" },
+    );
+
+    // Member can generate content.
+    const memberJob = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      auth: false,
+      headers: { "X-App-Key": memberSecret, "Idempotency-Key": "member-job-1" },
+      body: { model: "marketing-studio/image/sunburst", input: { prompt: "member job" } },
+    });
+    assert.equal(memberJob.status, 202);
+    assert.equal(memberJob.json.job.status, "queued");
+
+    // Member cannot manage keys.
+    const memberList = await callWorker(worker, env, "/api/admin/keys", {
+      auth: false,
+      headers: { "X-App-Key": memberSecret },
+    });
+    assert.equal(memberList.status, 403);
+    assert.equal(memberList.json.code, "admin_required");
+    const memberCreate = await callWorker(worker, env, "/api/admin/keys", {
+      method: "POST",
+      auth: false,
+      headers: { "X-App-Key": memberSecret },
+      body: { label: "Nope" },
+    });
+    assert.equal(memberCreate.status, 403);
+
+    // Admin can also generate content.
+    const adminJob = await callWorker(worker, env, "/api/jobs", {
+      method: "POST",
+      auth: false,
+      headers: { "X-App-Key": "studio-key", "Idempotency-Key": "admin-job-1" },
+      body: { model: "marketing-studio/image/sunburst", input: { prompt: "admin job" } },
+    });
+    assert.equal(adminJob.status, 202);
+    assert.equal(submitCount, 2);
+
+    // Generated admin-role key can manage keys too.
+    const adminCreated = await callWorker(worker, env, "/api/admin/keys", {
+      method: "POST",
+      body: { label: "Ops Admin", role: "admin" },
+    });
+    assert.equal(adminCreated.status, 201);
+    const adminSecret = adminCreated.json.secret;
+    assert.match(adminSecret, /^sba_[A-Za-z0-9_-]{32}$/);
+    assert.equal(adminCreated.json.key.role, "admin");
+    assert.equal(adminCreated.json.key.expiresAt, null);
+    const adminAuth = await callWorker(worker, env, "/api/auth/me", {
+      auth: false,
+      headers: { "X-App-Key": adminSecret },
+    });
+    assert.equal(adminAuth.json.role, "admin");
+
+    const adminList = await callWorker(worker, env, "/api/admin/keys", {
+      auth: false,
+      headers: { "X-App-Key": adminSecret },
+    });
+    assert.equal(adminList.status, 200);
+    const selfRow = adminList.json.keys.find((key) => key.id === adminCreated.json.key.id);
+    assert.equal(selfRow.current, true);
+    assert.equal(adminList.json.keys.find((key) => key.id === memberKey.id).current, false);
+
+    // Current key cannot revoke itself.
+    const selfRevoke = await callWorker(worker, env, `/api/admin/keys/${selfRow.id}/revoke`, {
+      method: "POST",
+      auth: false,
+      headers: { "X-App-Key": adminSecret },
+    });
+    assert.equal(selfRevoke.status, 400);
+    assert.equal(selfRevoke.json.code, "cannot_revoke_current");
+
+    // Bootstrap admin revokes the member key; access stops immediately.
+    const revoke = await callWorker(worker, env, `/api/admin/keys/${memberKey.id}/revoke`, {
+      method: "POST",
+    });
+    assert.equal(revoke.status, 200);
+    assert.equal(revoke.json.key.status, "revoked");
+    assert.ok(revoke.json.key.revokedAt);
+    const revokedUse = await callWorker(worker, env, "/api/models", {
+      auth: false,
+      headers: { "X-App-Key": memberSecret },
+    });
+    assert.equal(revokedUse.status, 401);
+    assert.equal(revokedUse.json.code, "app_unauthorized");
+    const revokeAgain = await callWorker(worker, env, `/api/admin/keys/${memberKey.id}/revoke`, {
+      method: "POST",
+    });
+    assert.equal(revokeAgain.status, 200);
+    assert.equal(revokeAgain.json.key.status, "revoked");
+
+    // Expired keys are rejected and shown as expired in admin list.
+    const expiring = await callWorker(worker, env, "/api/admin/keys", {
+      method: "POST",
+      body: { label: "Short lived", expiresInDays: 1 },
+    });
+    assert.equal(expiring.status, 201);
+    env.DB.accessKeys.get(expiring.json.key.id).expires_at = Date.now() - 1000;
+    const expiredUse = await callWorker(worker, env, "/api/models", {
+      auth: false,
+      headers: { "X-App-Key": expiring.json.secret },
+    });
+    assert.equal(expiredUse.status, 401);
+    const expiredList = await callWorker(worker, env, "/api/admin/keys");
+    assert.equal(expiredList.json.keys.find((key) => key.id === expiring.json.key.id).status, "expired");
+  });
+
+  it("validates key creation input and handles missing keys", async () => {
+    const env = makeEnv();
+    for (const [body, field] of [
+      [{ label: "   " }, "label"],
+      [{ label: "x".repeat(61) }, "label"],
+      [{ label: "Ok", role: "owner" }, "role"],
+      [{ label: "Ok", expiresInDays: 0 }, "expiresInDays"],
+      [{ label: "Ok", expiresInDays: 4000 }, "expiresInDays"],
+      [{ label: "Ok", expiresInDays: 1.5 }, "expiresInDays"],
+    ]) {
+      const res = await callWorker(worker, env, "/api/admin/keys", { method: "POST", body });
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.json.field, field);
+    }
+    const missing = await callWorker(worker, env, "/api/admin/keys/00000000-0000-4000-8000-000000000000/revoke", {
+      method: "POST",
+    });
+    assert.equal(missing.status, 404);
+    const malformed = await callWorker(worker, env, "/api/admin/keys/not-a-uuid/revoke", { method: "POST" });
+    assert.equal(malformed.status, 404);
+    const wrongMethod = await callWorker(worker, env, "/api/admin/keys/00000000-0000-4000-8000-000000000000/revoke", {
+      method: "GET",
+    });
+    assert.equal(wrongMethod.status, 405);
   });
 });
 

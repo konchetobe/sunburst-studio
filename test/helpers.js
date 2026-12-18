@@ -15,6 +15,7 @@ export class FakeD1 {
     this.jobs = new Map();
     this.media = new Map();
     this.webhookEvents = new Map();
+    this.accessKeys = new Map();
   }
 
   prepare(sql) {
@@ -142,6 +143,40 @@ export class FakeD1 {
       this.webhookEvents.set(id, { id, request_id: requestId, received_at: receivedAt });
       return { success: true, meta: { changes: 1 } };
     }
+    if (sql.startsWith("INSERT INTO access_keys (")) {
+      const [id, label, keyHash, keyPrefix, role, createdBy, createdByLabel, createdAt, expiresAt] = params;
+      for (const existing of this.accessKeys.values()) {
+        if (existing.key_hash === keyHash) throw new Error("UNIQUE constraint failed: access_keys.key_hash");
+      }
+      this.accessKeys.set(id, {
+        id,
+        label,
+        key_hash: keyHash,
+        key_prefix: keyPrefix,
+        role,
+        created_by: createdBy,
+        created_by_label: createdByLabel,
+        created_at: createdAt,
+        expires_at: expiresAt,
+        last_used_at: null,
+        revoked_at: null,
+      });
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (sql === "UPDATE access_keys SET last_used_at = ? WHERE id = ?") {
+      const [now, id] = params;
+      const row = this.accessKeys.get(id);
+      if (!row) return { success: true, meta: { changes: 0 } };
+      row.last_used_at = now;
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (sql === "UPDATE access_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL") {
+      const [now, id] = params;
+      const row = this.accessKeys.get(id);
+      if (!row || row.revoked_at) return { success: true, meta: { changes: 0 } };
+      row.revoked_at = now;
+      return { success: true, meta: { changes: 1 } };
+    }
     throw new Error(`FakeD1 unhandled run SQL: ${sql}`);
   }
 
@@ -163,6 +198,15 @@ export class FakeD1 {
     if (sql === "SELECT id FROM webhook_events WHERE id = ?") {
       const row = this.webhookEvents.get(params[0]);
       return row ? { id: row.id } : null;
+    }
+    if (sql === "SELECT * FROM access_keys WHERE key_hash = ?") {
+      for (const row of this.accessKeys.values()) {
+        if (row.key_hash === params[0]) return clone(row);
+      }
+      return null;
+    }
+    if (sql === "SELECT * FROM access_keys WHERE id = ?") {
+      return clone(this.accessKeys.get(params[0])) ?? null;
     }
     throw new Error(`FakeD1 unhandled first SQL: ${sql}`);
   }
@@ -192,6 +236,12 @@ export class FakeD1 {
             (a.last_checked_at ?? 0) - (b.last_checked_at ?? 0) || a.created_at - b.created_at,
         )
         .slice(0, params[0])
+        .map(clone);
+    }
+    if (sql === "SELECT * FROM access_keys ORDER BY created_at DESC LIMIT 200") {
+      return [...this.accessKeys.values()]
+        .sort((a, b) => b.created_at - a.created_at)
+        .slice(0, 200)
         .map(clone);
     }
     throw new Error(`FakeD1 unhandled all SQL: ${sql}`);
@@ -380,7 +430,7 @@ export function makeEnv(overrides = {}) {
     MEDIA: new FakeR2(),
     HF_API_KEY: "key-id:key-secret",
     HF_API_BASE: "https://hf.test",
-    APP_ACCESS_KEY: "studio-key",
+    ADMIN_ACCESS_KEY: "studio-key",
     ...overrides,
   };
 }
@@ -389,8 +439,9 @@ export const ORIGIN = "https://studio.test";
 
 export async function callWorker(worker, env, path, { method = "GET", headers = {}, body, auth = true } = {}) {
   const requestHeaders = new Headers(headers);
-  if (auth && env.APP_ACCESS_KEY && !requestHeaders.has("X-App-Key") && !requestHeaders.has("Authorization")) {
-    requestHeaders.set("X-App-Key", env.APP_ACCESS_KEY);
+  const autoKey = env.ADMIN_ACCESS_KEY || env.APP_ACCESS_KEY;
+  if (auth && autoKey && !requestHeaders.has("X-App-Key") && !requestHeaders.has("Authorization")) {
+    requestHeaders.set("X-App-Key", autoKey);
   }
   let requestBody = body;
   if (body !== undefined && typeof body === "object" && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {

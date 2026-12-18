@@ -58,6 +58,9 @@
           <button type="button" class="nav-btn" data-view="library">
             Library <span class="nav-count" id="library-count" hidden>0</span>
           </button>
+          <button type="button" class="nav-btn admin-nav-btn" id="admin-keys-btn" hidden aria-label="Manage access keys">
+            <span data-icon="key"></span> Keys
+          </button>
         </nav>
 
         <div class="topbar-right">
@@ -65,9 +68,9 @@
             <span class="status-dot"></span>
             <span class="status-text">Connecting…</span>
           </span>
-          <button type="button" class="ghost-btn compact hidden" id="access-key-btn" title="Change studio access key">
+          <button type="button" class="ghost-btn compact hidden" id="access-key-btn" title="Studio access key">
             <span data-icon="key"></span>
-            <span class="hide-sm">Access key</span>
+            <span class="hide-sm" id="access-key-label">Access key</span>
           </button>
         </div>
       </header>
@@ -278,7 +281,7 @@
         <div class="key-icon" aria-hidden="true"><span data-icon="key"></span></div>
         <h2 id="key-dialog-title">Unlock the studio</h2>
         <p id="key-dialog-copy">
-          This studio is protected by an access key. Enter it to continue — it stays in this browser tab.
+          Enter your studio access key. Admin keys can also create keys for others.
         </p>
         <label class="field-label" for="key-input">Access key</label>
         <input
@@ -289,17 +292,97 @@
           autocorrect="off"
           spellcheck="false"
           enterkeyhint="go"
-          placeholder="Your APP_ACCESS_KEY"
+          placeholder="Paste your access key"
         />
+        <label class="remember-row" for="key-remember">
+          <input type="checkbox" id="key-remember" checked />
+          <span class="switch"></span>
+          <span class="remember-text">
+            <strong>Remember on this device</strong>
+            <small>Saved in this browser until you forget it</small>
+          </span>
+        </label>
         <p class="key-error hidden" id="key-error"></p>
         <div class="key-actions">
-          <button type="button" class="ghost-btn" id="key-cancel-btn">Cancel</button>
-          <button type="submit" class="primary-btn" id="key-save-btn">
-            <span class="btn-label">Unlock</span>
-            <span class="btn-icon" data-icon="arrow"></span>
-          </button>
+          <button type="button" class="ghost-btn key-forget-btn" id="key-forget-btn" hidden>Forget saved key</button>
+          <div class="key-actions-right">
+            <button type="button" class="ghost-btn" id="key-cancel-btn">Cancel</button>
+            <button type="submit" class="primary-btn" id="key-save-btn">
+              <span class="btn-label">Save key</span>
+              <span class="btn-icon" data-icon="check"></span>
+            </button>
+          </div>
         </div>
       </form>
+    </dialog>
+
+    <!-- ADMIN: ACCESS KEYS DIALOG -->
+    <dialog id="keys-dialog" class="model-dialog keys-dialog" aria-labelledby="keys-dialog-title">
+      <div class="model-sheet keys-sheet">
+        <div class="model-sheet-head">
+          <div>
+            <h2 id="keys-dialog-title">Access keys</h2>
+            <p id="keys-dialog-subtitle">Create keys for people who should generate content in this studio.</p>
+          </div>
+          <button type="button" class="icon-close" id="keys-dialog-close" aria-label="Close access keys">
+            <span data-icon="x"></span>
+          </button>
+        </div>
+        <div class="keys-body">
+          <form id="create-key-form" class="create-key-form" novalidate>
+            <div class="keys-form-grid">
+              <div class="field keys-label-field">
+                <label class="field-label" for="new-key-label">Label</label>
+                <input id="new-key-label" type="text" maxlength="60" placeholder="e.g. Designer – Ana" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="new-key-role">Role</label>
+                <div class="select-wrap">
+                  <select id="new-key-role">
+                    <option value="member">Member · content</option>
+                    <option value="admin">Admin · keys + content</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="new-key-expiry">Expires</label>
+                <div class="select-wrap">
+                  <select id="new-key-expiry">
+                    <option value="">Never</option>
+                    <option value="7">7 days</option>
+                    <option value="30">30 days</option>
+                    <option value="90">90 days</option>
+                    <option value="365">1 year</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <p class="form-message hidden" id="create-key-error" role="alert"></p>
+            <div class="keys-form-foot">
+              <p class="keys-form-note">
+                Members can generate content. Admins can also create and revoke keys. A new key is shown
+                once — copy it before closing.
+              </p>
+              <button type="submit" class="primary-btn" id="create-key-btn">
+                <span class="btn-label">Create key</span>
+                <span class="btn-icon" data-icon="plus"></span>
+              </button>
+            </div>
+          </form>
+          <div id="new-key-result" class="new-key-result hidden"></div>
+          <div class="keys-list-head">
+            <div>
+              <h3>Generated keys</h3>
+              <span class="keys-count" id="keys-count"></span>
+            </div>
+            <button type="button" class="ghost-btn compact" id="keys-refresh-btn" title="Refresh keys">
+              <span data-icon="refresh"></span><span class="hide-sm">Refresh</span>
+            </button>
+          </div>
+          <div id="keys-list" class="keys-list"></div>
+          <p id="keys-bootstrap-note" class="keys-bootstrap-note hidden"></p>
+        </div>
+      </div>
     </dialog>
 
     <div id="toast-region" class="toast-region" aria-live="polite"></div>

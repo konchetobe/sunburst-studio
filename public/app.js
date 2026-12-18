@@ -81,6 +81,7 @@ const KIND_TYPES = {
 const KIND_LABEL = { image: "image", video: "video", audio: "audio", file: "file" };
 const SIMPLE_TYPES = new Set(["select", "number", "text", "toggle"]);
 const DEFAULT_UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 95 * 1024 * 1024, audio: 25 * 1024 * 1024 };
+const KEY_STORAGE = "sunburst.accessKey";
 
 const PROMPT_IDEAS = {
   image: [
@@ -239,7 +240,22 @@ const state = {
   jobs: [],
   pollTimer: null,
   libraryFilter: "all",
-  accessKey: sessionStorage.getItem("sunburst.accessKey") || "",
+  accessKey:
+    localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE) || "",
+  keyRemembered: Boolean(localStorage.getItem(KEY_STORAGE)),
+  auth: null,
+  adminKeys: {
+    loading: false,
+    loaded: false,
+    items: [],
+    bootstrap: null,
+    error: null,
+    creating: false,
+    createError: null,
+    newSecret: null,
+    newKey: null,
+    revokingId: null,
+  },
   modelDialog: { filter: "all", query: "" },
   toastTimers: new Map(),
   dialogMode: "unlock",
@@ -317,7 +333,12 @@ async function api(path, { method = "GET", body, headers = {}, raw = false } = {
   }
   const data = await parseResponse(res);
   if (!res.ok) {
-    if (res.status === 401 && data?.code === "app_unauthorized") openKeyDialog("unlock");
+    if (res.status === 401 && data?.code === "app_unauthorized") {
+      state.auth = null;
+      renderAuth();
+      closeKeysDialog();
+      openKeyDialog("unlock");
+    }
     const err = new Error(data?.error || data?.detail || `Request failed (${res.status})`);
     err.status = res.status;
     err.code = data?.code;
@@ -337,8 +358,51 @@ async function loadHealth() {
     state.health = { ok: false, configured: false, accessKeyRequired: false, storageReady: false };
   }
   renderHealth();
+  renderAuth();
   updateFormMessage();
   updateSubmitState();
+}
+
+function renderAuth() {
+  const role = state.auth?.role;
+  const keysBtn = $("#admin-keys-btn");
+  const nav = $(".main-nav");
+  if (keysBtn) keysBtn.hidden = role !== "admin";
+  if (nav) nav.classList.toggle("is-admin", role === "admin");
+  const label = $("#access-key-label");
+  if (label) label.textContent = role === "admin" ? "Admin" : role === "member" ? "Member" : "Access key";
+  const btn = $("#access-key-btn");
+  if (btn) {
+    btn.title =
+      role === "admin"
+        ? `Admin access key${state.auth?.label ? ` · ${state.auth.label}` : ""}`
+        : role === "member"
+          ? `Member access key${state.auth?.label ? ` · ${state.auth.label}` : ""}`
+          : "Studio access key";
+  }
+}
+
+async function loadAuth() {
+  if (!state.accessKey) {
+    state.auth = null;
+    renderAuth();
+    return false;
+  }
+  try {
+    const res = await fetch("/api/auth/me", { headers: { "X-App-Key": state.accessKey } });
+    if (res.ok) {
+      state.auth = await res.json();
+      renderAuth();
+      return true;
+    }
+    state.auth = null;
+    renderAuth();
+    return false;
+  } catch {
+    state.auth = null;
+    renderAuth();
+    return false;
+  }
 }
 
 function renderHealth() {
@@ -640,6 +704,7 @@ function setModel(modelKey, { initial = false } = {}) {
 function openModelDialog() {
   const dialog = $("#model-dialog");
   if (!dialog || dialog.open) return;
+  closeKeysDialog();
   state.modelDialog.query = "";
   state.modelDialog.filter = "all";
   const search = $("#model-search");
@@ -2569,6 +2634,32 @@ const keyInput = $("#key-input");
 const keyError = $("#key-error");
 const modelDialog = $("#model-dialog");
 
+function persistAccessKey(value, remember) {
+  if (remember) {
+    localStorage.setItem(KEY_STORAGE, value);
+    sessionStorage.removeItem(KEY_STORAGE);
+  } else {
+    sessionStorage.setItem(KEY_STORAGE, value);
+    localStorage.removeItem(KEY_STORAGE);
+  }
+  state.keyRemembered = remember;
+}
+
+function clearStoredAccessKey() {
+  localStorage.removeItem(KEY_STORAGE);
+  sessionStorage.removeItem(KEY_STORAGE);
+  state.keyRemembered = false;
+}
+
+function formatKeyDate(timestamp) {
+  if (!timestamp) return "—";
+  try {
+    return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  } catch {
+    return "—";
+  }
+}
+
 function openKeyDialog(mode = "unlock", message = "") {
   if (keyDialog.open) {
     if (message) {
@@ -2577,20 +2668,25 @@ function openKeyDialog(mode = "unlock", message = "") {
     }
     return;
   }
+  closeKeysDialog();
   state.dialogMode = mode;
   if (mode === "change") {
-    $("#key-dialog-title").textContent = "Change access key";
-    $("#key-dialog-copy").textContent = "Enter the studio access key. It is kept only in this browser tab.";
-    $("#key-save-btn .btn-label").textContent = "Save key";
+    $("#key-dialog-title").textContent = "Studio access key";
+    $("#key-dialog-copy").textContent = "Save a new key on this device. Admin keys also unlock key management.";
   } else {
     $("#key-dialog-title").textContent = "Unlock the studio";
-    $("#key-dialog-copy").textContent = "This studio is protected by an access key. Enter it to continue — it stays in this browser tab.";
-    $("#key-save-btn .btn-label").textContent = "Unlock";
+    $("#key-dialog-copy").textContent = "Enter your studio access key. Admin keys can also create keys for others.";
   }
+  $("#key-save-btn .btn-label").textContent = "Save key";
+  $("#key-save-btn .btn-icon").innerHTML = iconSvg("check");
   keyError.classList.add("hidden");
   keyError.textContent = message || "";
   if (message) keyError.classList.remove("hidden");
-  $("#key-cancel-btn").classList.toggle("hidden", !state.catalog);
+  const stored = Boolean(localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE));
+  $("#key-forget-btn").hidden = !stored;
+  $("#key-cancel-btn").hidden = !state.catalog;
+  const remember = $("#key-remember");
+  remember.checked = state.keyRemembered || !sessionStorage.getItem(KEY_STORAGE);
   keyInput.value = state.accessKey || "";
   if (typeof keyDialog.showModal === "function") keyDialog.showModal();
   else keyDialog.setAttribute("open", "");
@@ -2612,35 +2708,310 @@ async function handleKeySubmit(event) {
   }
   keyError.classList.add("hidden");
   const saveBtn = $("#key-save-btn");
+  const saveLabel = $("#key-save-btn .btn-label");
+  const saveIcon = $("#key-save-btn .btn-icon");
   saveBtn.disabled = true;
-  state.accessKey = value;
+  saveBtn.classList.add("is-loading");
+  saveLabel.textContent = "Checking…";
+  saveIcon.innerHTML = iconSvg("spinner");
+  let me;
   try {
-    const health = await fetch("/api/health").then((r) => r.json()).catch(() => state.health);
-    if (health) {
-      state.health = health;
-      renderHealth();
+    const res = await fetch("/api/auth/me", { headers: { "X-App-Key": value } });
+    const data = await parseResponse(res);
+    if (res.status === 401) {
+      keyError.textContent = "That access key wasn't accepted. Check it and try again.";
+      keyError.classList.remove("hidden");
+      return;
     }
+    if (!res.ok) throw new Error(data?.error || `Could not verify that key (${res.status}).`);
+    me = data;
+  } catch (err) {
+    keyError.textContent = err.message || "Could not reach the server to verify that key.";
+    keyError.classList.remove("hidden");
+    return;
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.classList.remove("is-loading");
+    saveLabel.textContent = "Save key";
+    saveIcon.innerHTML = iconSvg("check");
+  }
+
+  state.accessKey = value;
+  state.auth = me;
+  persistAccessKey(value, $("#key-remember").checked);
+  closeKeyDialog();
+  renderHealth();
+  renderAuth();
+  updateFormMessage();
+  updateSubmitState();
+  try {
     await loadCatalog();
-    sessionStorage.setItem("sunburst.accessKey", value);
-    closeKeyDialog();
-    renderHealth();
-    updateFormMessage();
     await loadJobs({ silent: true });
     await restoreCurrentJob();
     updateSubmitState();
-    showToast("Studio unlocked.", "success");
   } catch (err) {
-    if (err.status === 401 || err.code === "app_unauthorized") {
-      state.accessKey = "";
-      sessionStorage.removeItem("sunburst.accessKey");
-      keyError.textContent = "That access key wasn't accepted. Check it and try again.";
-      keyError.classList.remove("hidden");
+    if (err.status !== 401) showToast(err.message || "Key saved, but the studio failed to load.", "error");
+    return;
+  }
+  showToast(
+    me.role === "admin"
+      ? "Admin key saved — key management unlocked."
+      : "Access key saved on this device.",
+    "success",
+  );
+}
+
+function handleForgetKey() {
+  clearStoredAccessKey();
+  state.accessKey = "";
+  state.auth = null;
+  renderAuth();
+  closeKeyDialog();
+  closeKeysDialog();
+  showToast("Saved access key removed.", "success");
+  if (state.catalog) {
+    setTimeout(() => window.location.reload(), 250);
+  } else {
+    openKeyDialog("unlock");
+  }
+}
+
+// ----------------------------------------------------- admin: access keys
+
+function closeKeysDialog() {
+  const dialog = $("#keys-dialog");
+  if (!dialog) return;
+  if (dialog.open) dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+function openKeysDialog() {
+  if (state.auth?.role !== "admin") {
+    showToast("Admin access key required for key management.", "error");
+    return;
+  }
+  closeModelDialog();
+  const dialog = $("#keys-dialog");
+  if (!dialog) return;
+  state.adminKeys.createError = null;
+  state.adminKeys.newSecret = null;
+  state.adminKeys.newKey = null;
+  $("#new-key-label").value = "";
+  $("#new-key-role").value = "member";
+  $("#new-key-expiry").value = "";
+  renderKeysDialog();
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  loadAdminKeys();
+}
+
+function keyRoleLabel(role) {
+  return role === "admin" ? "Admin" : "Member";
+}
+
+function keyStatusLabel(status) {
+  return status === "revoked" ? "Revoked" : status === "expired" ? "Expired" : "Active";
+}
+
+function renderKeysDialog() {
+  const st = state.adminKeys;
+  const errorBox = $("#create-key-error");
+  if (st.createError) {
+    errorBox.textContent = st.createError;
+    errorBox.classList.remove("hidden");
+  } else {
+    errorBox.classList.add("hidden");
+    errorBox.textContent = "";
+  }
+  const createBtn = $("#create-key-btn");
+  if (createBtn) {
+    createBtn.disabled = st.creating;
+    createBtn.classList.toggle("is-loading", st.creating);
+    const label = $(".btn-label", createBtn);
+    const icon = $(".btn-icon", createBtn);
+    if (label) label.textContent = st.creating ? "Creating…" : "Create key";
+    if (icon) icon.innerHTML = iconSvg(st.creating ? "spinner" : "plus");
+  }
+
+  const resultBox = $("#new-key-result");
+  if (resultBox) {
+    if (st.newSecret && st.newKey) {
+      resultBox.innerHTML = `
+        <div class="new-key-top">
+          <span class="new-key-kicker">New ${esc(keyRoleLabel(st.newKey.role).toLowerCase())} key</span>
+          <strong>${esc(st.newKey.label)}</strong>
+        </div>
+        <div class="secret-row">
+          <input id="new-key-secret" type="text" readonly value="${esc(st.newSecret)}" aria-label="New access key" spellcheck="false" autocomplete="off" />
+          <button type="button" class="primary-btn compact" data-copy-new-key>
+            <span data-icon="copy"></span><span class="btn-label">Copy key</span>
+          </button>
+        </div>
+        <p class="new-key-warning">Copy this key now — it is shown once and cannot be recovered later.</p>`;
+      applyStaticIcons(resultBox);
+      resultBox.classList.remove("hidden");
     } else {
-      closeKeyDialog();
-      showToast(err.message || "Could not load the studio.", "error");
+      resultBox.classList.add("hidden");
+      resultBox.innerHTML = "";
     }
+  }
+
+  const countEl = $("#keys-count");
+  const activeCount = st.items.filter((key) => key.status === "active").length;
+  if (countEl) countEl.textContent = st.loaded ? `${activeCount} active · ${st.items.length} total` : "";
+
+  const list = $("#keys-list");
+  if (!list) return;
+  if (st.loading && !st.loaded) {
+    list.innerHTML = `<div class="keys-loading"><span class="spinner"></span> Loading access keys…</div>`;
+  } else if (st.error) {
+    list.innerHTML = `
+      <div class="keys-error">
+        <span>${esc(st.error)}</span>
+        <button type="button" class="slot-mini-btn" id="keys-retry-btn">Retry</button>
+      </div>`;
+  } else if (!st.items.length) {
+    list.innerHTML = `
+      <div class="keys-empty">
+        <div class="empty-glyph">${iconSvg("key")}</div>
+        <h3>No generated keys yet</h3>
+        <p>Create a key above for a collaborator. Members can generate content; admins can also manage keys here.</p>
+      </div>`;
+  } else {
+    list.innerHTML = st.items
+      .map((key) => {
+        const canRevoke = key.status === "active" && !key.current;
+        const created = formatKeyDate(key.createdAt);
+        return `
+          <div class="key-row is-${esc(key.status)}">
+            <div class="key-row-top">
+              <div class="key-identity">
+                <strong>${esc(key.label)}</strong>
+                <code>${esc(key.prefix)}…</code>
+              </div>
+              <div class="key-tags">
+                <span class="key-role role-${esc(key.role)}">${esc(keyRoleLabel(key.role))}</span>
+                <span class="key-status status-${esc(key.status)}">${esc(keyStatusLabel(key.status))}</span>
+                ${key.current ? `<span class="key-current">This key</span>` : ""}
+              </div>
+            </div>
+            <div class="key-row-meta">
+              <span>Created ${esc(created)}${key.createdByLabel ? ` by ${esc(key.createdByLabel)}` : ""}</span>
+              <span>Last used ${key.lastUsedAt ? esc(timeAgo(key.lastUsedAt)) : "never"}</span>
+              ${key.expiresAt ? `<span>Expires ${esc(formatKeyDate(key.expiresAt))}</span>` : ""}
+              ${key.revokedAt ? `<span>Revoked ${esc(formatKeyDate(key.revokedAt))}</span>` : ""}
+            </div>
+            ${
+              canRevoke
+                ? `<div class="key-row-actions"><button type="button" class="ghost-btn compact key-revoke-btn" data-revoke-key="${esc(key.id)}" ${st.revokingId === key.id ? "disabled" : ""}>${iconSvg("x")} ${st.revokingId === key.id ? "Revoking…" : "Revoke"}</button></div>`
+                : ""
+            }
+          </div>`;
+      })
+      .join("");
+  }
+
+  const bootNote = $("#keys-bootstrap-note");
+  if (bootNote) {
+    const notes = [];
+    if (st.bootstrap?.adminSecretConfigured) notes.push("The bootstrap admin secret is configured in Worker secrets and isn't listed here.");
+    if (st.bootstrap?.legacyMemberKeyConfigured) notes.push("The legacy studio access key still works with member permissions.");
+    if (notes.length) {
+      bootNote.innerHTML = notes.map((note) => `<span>${esc(note)}</span>`).join("");
+      bootNote.classList.remove("hidden");
+    } else {
+      bootNote.classList.add("hidden");
+      bootNote.innerHTML = "";
+    }
+  }
+  applyStaticIcons(list);
+}
+
+async function loadAdminKeys() {
+  const st = state.adminKeys;
+  if (st.loading) return;
+  st.loading = true;
+  st.error = null;
+  renderKeysDialog();
+  try {
+    const data = await api("/api/admin/keys");
+    st.items = Array.isArray(data.keys) ? data.keys : [];
+    st.bootstrap = data.bootstrap || null;
+    st.loaded = true;
+  } catch (err) {
+    if (err.status !== 401) st.error = err.message || "Could not load access keys.";
   } finally {
-    saveBtn.disabled = false;
+    st.loading = false;
+    const dialog = $("#keys-dialog");
+    if (dialog?.open) renderKeysDialog();
+  }
+}
+
+async function handleCreateKey(event) {
+  event.preventDefault();
+  const st = state.adminKeys;
+  if (st.creating) return;
+  const labelEl = $("#new-key-label");
+  const label = labelEl.value.trim();
+  if (!label) {
+    st.createError = "Give this key a label so you can recognize it later.";
+    renderKeysDialog();
+    labelEl.focus();
+    return;
+  }
+  if (label.length > 60) {
+    st.createError = "Label must be 60 characters or fewer.";
+    renderKeysDialog();
+    labelEl.focus();
+    return;
+  }
+  st.createError = null;
+  st.creating = true;
+  renderKeysDialog();
+  try {
+    const expiry = $("#new-key-expiry").value;
+    const data = await api("/api/admin/keys", {
+      method: "POST",
+      body: {
+        label,
+        role: $("#new-key-role").value,
+        expiresInDays: expiry ? Number(expiry) : null,
+      },
+    });
+    st.newSecret = data.secret;
+    st.newKey = data.key;
+    st.items = [data.key, ...st.items.filter((key) => key.id !== data.key.id)];
+    st.loaded = true;
+    labelEl.value = "";
+    $("#new-key-role").value = "member";
+    $("#new-key-expiry").value = "";
+    showToast("Access key created — copy it now.", "success");
+  } catch (err) {
+    if (err.status !== 401) st.createError = err.message || "Could not create the key.";
+  } finally {
+    st.creating = false;
+    const dialog = $("#keys-dialog");
+    if (dialog?.open) renderKeysDialog();
+  }
+}
+
+async function revokeAccessKey(id) {
+  if (!id) return;
+  const st = state.adminKeys;
+  if (st.revokingId) return;
+  if (!window.confirm("Revoke this access key? Anyone using it will lose access immediately.")) return;
+  st.revokingId = id;
+  renderKeysDialog();
+  try {
+    const data = await api(`/api/admin/keys/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+    st.items = st.items.map((key) => (key.id === id ? data.key : key));
+    showToast("Access key revoked.", "success");
+  } catch (err) {
+    if (err.status !== 401) showToast(err.message || "Could not revoke the key.", "error");
+  } finally {
+    st.revokingId = null;
+    const dialog = $("#keys-dialog");
+    if (dialog?.open) renderKeysDialog();
   }
 }
 
@@ -2651,7 +3022,7 @@ function findField(name) {
 }
 
 function bindEvents() {
-  for (const btn of $$(".nav-btn")) {
+  for (const btn of $$(".nav-btn[data-view]")) {
     btn.addEventListener("click", () => setView(btn.dataset.view));
   }
   $("#brand-link").addEventListener("click", (event) => {
@@ -2668,6 +3039,34 @@ function bindEvents() {
     renderLibrary();
   });
   $("#access-key-btn").addEventListener("click", () => openKeyDialog("change"));
+  $("#key-forget-btn").addEventListener("click", handleForgetKey);
+
+  // admin: access keys dialog
+  $("#admin-keys-btn").addEventListener("click", openKeysDialog);
+  $("#keys-dialog-close").addEventListener("click", closeKeysDialog);
+  $("#keys-dialog").addEventListener("click", (event) => {
+    if (event.target === $("#keys-dialog")) closeKeysDialog();
+  });
+  $("#create-key-form").addEventListener("submit", handleCreateKey);
+  $("#keys-refresh-btn").addEventListener("click", () => loadAdminKeys());
+  $("#keys-list").addEventListener("click", (event) => {
+    const revoke = event.target.closest("[data-revoke-key]");
+    if (revoke) {
+      revokeAccessKey(revoke.dataset.revokeKey);
+      return;
+    }
+    if (event.target.closest("#keys-retry-btn")) loadAdminKeys();
+  });
+  $("#new-key-result").addEventListener("click", (event) => {
+    if (!event.target.closest("[data-copy-new-key]")) return;
+    const secret = $("#new-key-secret");
+    if (secret) copyText(secret.value);
+  });
+  $("#new-key-label").addEventListener("input", () => {
+    if (!state.adminKeys.createError) return;
+    state.adminKeys.createError = null;
+    renderKeysDialog();
+  });
 
   // model selector + dialog
   $("#model-selector-btn").addEventListener("click", openModelDialog);
@@ -3109,6 +3508,7 @@ async function boot() {
   applyStaticIcons();
   bindEvents();
   await loadHealth();
+  await loadAuth();
   try {
     await loadCatalog();
     await loadJobs();

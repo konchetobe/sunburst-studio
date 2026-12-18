@@ -49,7 +49,11 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
     **Animate** for generated images (loads them into Seedance 2.5 image-to-video).
   - Optional **webhook** path with Standard Webhooks signature verification, plus a **Cron Trigger**
     reconciler as the always-on fallback when no webhook secret is configured.
-  - Optional access-key gate (`APP_ACCESS_KEY`) so a deployed studio URL isn't open to the world.
+  - **Access-key login + admin key manager**: the key dialog has an explicit **Save key** button
+    with a **Remember on this device** toggle (localStorage vs sessionStorage) and a **Forget saved
+    key** action. `ADMIN_ACCESS_KEY` is a bootstrap admin key that can generate content *and* create
+    member or admin keys for others, set expiry and revoke them. Generated keys are shown once and
+    stored only as SHA-256 hashes in D1. Members can generate content but cannot manage keys.
 - **Mobile-first UI**
   - Two-row sticky header on phones: brand/status row plus a docked **Create / Library** switch.
     No floating bottom pill overlapping content (and no fixed-position descendants inside a
@@ -163,7 +167,8 @@ sunburst-studio/
 │   ├── hf-models-raw.json       # parsed workflow endpoints, schemas and usage notes
 │   └── build-catalog.mjs        # catalog builder
 ├── migrations/
-│   └── 0001_init.sql            # D1 schema (jobs, media, webhook_events)
+│   ├── 0001_init.sql             # D1 schema (jobs, media, webhook_events)
+│   └── 0002_access_keys.sql      # D1 schema (hashed access keys)
 ├── test/
 │   ├── helpers.js               # in-memory D1 / R2 / fetch fakes + webhook signer
 │   ├── models.test.js           # all 97 workflows: schema, UI metadata, validation
@@ -221,7 +226,10 @@ npx wrangler d1 migrations apply sunburst-studio --remote
 
 # Secrets (server-side only — never put these in the browser or source control)
 npx wrangler secret put HF_API_KEY          # KEY_ID:KEY_SECRET
-npx wrangler secret put APP_ACCESS_KEY      # passphrase for the studio UI
+npx wrangler secret put ADMIN_ACCESS_KEY    # bootstrap admin key (generate content + keys)
+
+# Optional: legacy shared studio key, accepted with member permissions when ADMIN_ACCESS_KEY is set
+npx wrangler secret put APP_ACCESS_KEY
 
 # Optional: enables instant signed webhooks (see below)
 npx wrangler secret put HF_WEBHOOK_SECRET   # whsec_... from Higgsfield Console → Settings
@@ -248,10 +256,11 @@ npm run deploy
 | Name | Required | Purpose |
 | --- | --- | --- |
 | `HF_API_KEY` | yes | Higgsfield credential `KEY_ID:KEY_SECRET` (sent as `Authorization: Key …`). `HF_KEY` / `HF_CREDENTIALS` are accepted as fallbacks. |
-| `APP_ACCESS_KEY` | recommended | Passphrase required in `X-App-Key` for studio API routes. If unset, the studio is open to anyone with the URL. |
+| `ADMIN_ACCESS_KEY` | yes | Bootstrap admin key. It can generate content **and** create/revoke access keys via the **Keys** tab. Keep it private. |
+| `APP_ACCESS_KEY` | optional | Legacy shared key. When `ADMIN_ACCESS_KEY` is set it is accepted as a **member** key (content only); if no admin secret exists it acts as the admin fallback. |
 | `HF_WEBHOOK_SECRET` | optional | Standard Webhooks signing secret from Higgsfield Console → Settings (`whsec_…`). |
 | `HF_API_BASE` | no | Defaults to `https://api.higgsfield.ai`. |
-| `DB` | binding | D1 database binding. |
+| `DB` | binding | D1 database binding (jobs, media, `access_keys`). |
 | `MEDIA` | binding | R2 bucket binding. |
 | `ASSETS` | binding | Static assets binding. |
 
@@ -260,11 +269,17 @@ npm run deploy
 ## API reference (studio backend)
 
 All `/api/*` routes except `/api/health` and `/api/webhooks/higgsfield` require `X-App-Key` (or
-`Authorization: Bearer <APP_ACCESS_KEY>`) when `APP_ACCESS_KEY` is configured.
+`Authorization: Bearer <key>`). Admin routes additionally require an admin-role key; member keys
+receive `403 { code: "admin_required" }`. Generated keys use `sbm_…` (member) or `sba_…` (admin)
+prefixes, expire optionally, and can be revoked instantly.
 
 | Method & path | Description |
 | --- | --- |
-| `GET /api/health` | Public config status (`configured`, `storageReady`, `accessKeyRequired`, `webhookConfigured`). |
+| `GET /api/health` | Public config status (`configured`, `storageReady`, `accessKeyRequired`, `adminKeyConfigured`, `webhookConfigured`). |
+| `GET /api/auth/me` | Returns the caller's `{ role: "admin"\|"member", label, keyId, kind }`. |
+| `GET /api/admin/keys` | **Admin only.** List generated keys (label, prefix, role, status, expiry, last used, creator) and bootstrap notes. Secrets/hashes are never returned. |
+| `POST /api/admin/keys` | **Admin only.** Body `{ label, role?: "member"\|"admin", expiresInDays?: 1–3650\|null }` → `201 { key, secret }`; `secret` is shown only in this response. |
+| `POST /api/admin/keys/:id/revoke` | **Admin only.** Revokes a generated key immediately (cannot revoke the key currently in use). |
 | `GET /api/models` | Full UI catalog: 97 workflows with prompt metadata, normalized field descriptors, notes and features. |
 | `GET /api/presets` | Proxied, paginated live Marketing Studio Ads preset catalog. |
 | `GET /api/presets?catalog=genjutsu-restyle` | Proxied live Genjutsu Restyle style catalog. |
@@ -327,13 +342,16 @@ From the Higgsfield docs read for this build:
 
 - `HF_API_KEY` is only ever read from Worker secrets on the server; it is never returned by the API
   or embedded in the front end.
-- Set `APP_ACCESS_KEY` before deploying publicly. For stronger protection, also put **Cloudflare
-  Access** in front of the Worker (Zero Trust free tier for up to 50 users) and/or remove the public
-  `workers.dev` route in favour of a custom domain behind Access.
+- Generated keys are stored only as SHA-256 hashes in `access_keys`; the plaintext is returned once
+  at creation. Revoked or expired keys are rejected immediately.
+- Set `ADMIN_ACCESS_KEY` before deploying. Generated member keys are intended for collaborators who
+  should generate content but not manage keys. For stronger protection, also put **Cloudflare
+  Access** in front of the Worker and/or remove the public `workers.dev` route in favour of a custom
+  domain behind Access.
 - Uploaded media and archived outputs are served publicly by unguessable IDs because Higgsfield must
   be able to fetch uploaded URLs at generation time. Do not upload sensitive material.
-- The access key is stored in `sessionStorage` for the browser tab. Clear it by closing the tab or
-  using the **Access key** button to change it.
+- With **Remember on this device** enabled the access key is saved in `localStorage`; unchecked it
+  lives only in `sessionStorage` for the tab. Use **Forget saved key** to remove it.
 - Webhook deliveries are signature-verified; requests without a valid `v1` signature are rejected.
 - This is a single-studio app (no multi-user accounts or per-user quotas). Add auth/quota checks
   before sharing a deployment with untrusted users — every generation spends your Higgsfield credits.
@@ -348,7 +366,7 @@ npm test
 node --test test/*.test.js
 ```
 
-55 tests cover:
+58 tests cover:
 
 - full 97-workflow catalog presence, UI field types, features and strict schema validation — including
   minimal valid input checks for every workflow;
@@ -356,6 +374,9 @@ node --test test/*.test.js
   Recraft RGB palettes, Kling multi-prompt/elements, const fields and UUID normalization;
 - Higgsfield request/error mapping, preset pagination, Restyle presets and Soul ID lifecycle;
 - Standard Webhooks signing/verification (stale timestamps, tampered bodies, multiple signatures);
+- admin access keys: bootstrap admin, legacy member key, member/admin key creation, one-time secret
+  delivery, SHA-256 storage, role gates (`403 admin_required`), expiry, self-revoke protection,
+  revocation, input validation, and content generation by both roles;
 - Worker routes end-to-end against in-memory D1/R2/fetch fakes: image/video/audio uploads, media
   range requests, job creation, idempotency dedupe, polling throttle, output archiving + fallback,
   cancellation, upstream errors, webhook finalization/dedupe/rejection, Soul ID training, Restyle and
@@ -363,7 +384,8 @@ node --test test/*.test.js
 
 A separate jsdom smoke test (run during development) exercised the real front-end controller:
 boot, catalog dialog (97 entries, filters, search), model switching, form rendering for Seedance /
-Soul ID / Restyle / Kling, exact payload submission, and preset loading.
+Soul ID / Restyle / Kling, exact payload submission, preset loading, the Save-key/remember flow,
+admin key creation/copy/revoke, and member-role UI gating.
 
 No live Higgsfield generations were executed during development (no `HF_API_KEY` available in that
 environment). Deploying and generating against your account is the final verification step.

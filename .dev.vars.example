@@ -1,6 +1,9 @@
 # Copy to .dev.vars for `npm run dev` (wrangler dev). Never commit .dev.vars.
 HF_API_KEY=your_key_id:your_key_secret
-APP_ACCESS_KEY=choose-a-studio-access-key
+ADMIN_ACCESS_KEY=sba_your_bootstrap_admin_key
+
+# Optional: legacy shared studio key, accepted with member permissions when ADMIN_ACCESS_KEY is set
+# APP_ACCESS_KEY=sbm_or_legacy_member_key
 
 # Optional: enables signed webhooks on HTTPS origins during local/remote dev
 # HF_WEBHOOK_SECRET=whsec_your_signing_secret
