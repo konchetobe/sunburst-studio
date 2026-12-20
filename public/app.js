@@ -303,6 +303,7 @@ const state = {
     usd: null,
     credits: null,
     discount: null,
+    pricingDescription: null,
     message: "",
     requestId: 0,
   },
@@ -3382,6 +3383,7 @@ function renderEstimate() {
   const valueEl = $("#estimate-value");
   const noteEl = $("#estimate-note");
   const btn = $("#estimate-refresh-btn");
+  const detailsEl = $("#estimate-details");
   if (!card || !valueEl || !noteEl) return;
   const est = state.estimate;
   card.dataset.status = est.status;
@@ -3389,6 +3391,15 @@ function renderEstimate() {
   if (btn) {
     btn.disabled = est.status === "loading" || state.submitting;
     btn.classList.toggle("is-loading", est.status === "loading");
+  }
+  if (detailsEl) {
+    if (est.pricingDescription) {
+      detailsEl.innerHTML = `<details class="estimate-pricing"><summary>Pricing details from Higgsfield</summary><p>${esc(est.pricingDescription)}</p></details>`;
+      detailsEl.classList.remove("hidden");
+    } else {
+      detailsEl.innerHTML = "";
+      detailsEl.classList.add("hidden");
+    }
   }
   switch (est.status) {
     case "loading":
@@ -3401,7 +3412,7 @@ function renderEstimate() {
         "Estimate only — final cost uses actual usage and is reconciled on completion. Failed, blocked or canceled requests aren't charged.";
       break;
     case "unavailable":
-      valueEl.textContent = "Not available";
+      valueEl.textContent = est.pricingDescription ? "Pricing only" : "Not available";
       noteEl.textContent = shortDesc(est.message || "Price estimate is not available for this workflow.", 160);
       break;
     case "error":
@@ -3431,6 +3442,7 @@ function resetEstimate() {
     usd: null,
     credits: null,
     discount: null,
+    pricingDescription: null,
     message: "",
     requestId: state.estimate.requestId + 1,
   };
@@ -3455,6 +3467,7 @@ async function runEstimate({ force = false } = {}) {
       usd: null,
       credits: null,
       discount: null,
+      pricingDescription: null,
       message: "",
       requestId: state.estimate.requestId + 1,
     };
@@ -3471,6 +3484,7 @@ async function runEstimate({ force = false } = {}) {
       usd: null,
       credits: null,
       discount: null,
+      pricingDescription: null,
       message: err.message || "Complete the required fields to see a price estimate.",
       requestId: state.estimate.requestId + 1,
     };
@@ -3499,6 +3513,7 @@ async function runEstimate({ force = false } = {}) {
     usd: null,
     credits: null,
     discount: null,
+    pricingDescription: null,
     message: "",
     requestId,
   };
@@ -3517,6 +3532,7 @@ async function runEstimate({ force = false } = {}) {
         usd: null,
         credits: null,
         discount: null,
+        pricingDescription: typeof data.pricingDescription === "string" ? data.pricingDescription : null,
         message: data.reason || "Price estimate is not available for this workflow.",
         requestId,
       };
@@ -3527,6 +3543,7 @@ async function runEstimate({ force = false } = {}) {
         usd: data.usd,
         credits: data.credits ?? null,
         discount: data.discount ?? null,
+        pricingDescription: null,
         message: "",
         requestId,
       };
@@ -3544,6 +3561,7 @@ async function runEstimate({ force = false } = {}) {
       usd: null,
       credits: null,
       discount: null,
+      pricingDescription: null,
       message: err.message || "Could not calculate an estimate.",
       requestId,
     };

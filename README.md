@@ -58,7 +58,9 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
     remaining prepaid balance through its public API, so the UI clearly links to Higgsfield Console
     Billing for that. Each form also shows a live **Estimated cost** from
     `POST /estimate/{model}` (debounced, cached, with refresh); incomplete forms show what is missing,
-    and Soul ID training reports that estimates are unavailable.
+    numeric quotes show the USD estimate, models whose estimate endpoint returns only a pricing
+    description (e.g. Sunburst, Kling 4.0) show **Pricing only** with an expandable Higgsfield pricing
+    note, and Soul ID training reports that estimates are unavailable.
   - **Access-key login + admin key manager**: the key dialog has an explicit **Save key** button
     with a **Remember on this device** toggle (localStorage vs sessionStorage) and a **Forget saved
     key** action. `ADMIN_ACCESS_KEY` is a bootstrap admin key that can generate content *and* create

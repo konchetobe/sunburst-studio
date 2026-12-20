@@ -336,19 +336,27 @@ async function handleEstimate(request, env) {
   }
   try {
     const data = await hfRequest(env, "POST", `/estimate/${model.endpointId}`, { body: input });
-    if (!data || data.usd === undefined || data.usd === null) {
+    if (data && data.usd !== undefined && data.usd !== null && String(data.usd) !== "") {
+      return jsonResponse({
+        available: true,
+        usd: String(data.usd),
+        credits: data.credits ?? null,
+        discount: data.discount ?? null,
+        type: data.type ?? "estimate",
+        currency: "USD",
+      });
+    }
+    if (data && typeof data.pricing_description === "string" && data.pricing_description.trim()) {
       return jsonResponse({
         available: false,
-        reason: "Higgsfield did not return a USD estimate for this request.",
+        type: data.type || "description",
+        reason: "Higgsfield returns pricing details instead of a single numeric quote for this model.",
+        pricingDescription: data.pricing_description,
       });
     }
     return jsonResponse({
-      available: true,
-      usd: String(data.usd),
-      credits: data.credits ?? null,
-      discount: data.discount ?? null,
-      type: data.type ?? "estimate",
-      currency: "USD",
+      available: false,
+      reason: "Higgsfield did not return a USD estimate for this request.",
     });
   } catch (err) {
     if (err instanceof HiggsfieldError) {

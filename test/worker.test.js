@@ -857,6 +857,9 @@ describe("usage analytics and price estimates", () => {
       if (call.method === "POST" && url.pathname === "/estimate/higgsfield-ai/soul/cinema") {
         return jsonResponse({ detail: [{ loc: ["body", "prompt"], msg: "Field required" }] }, 422);
       }
+      if (call.method === "POST" && url.pathname === "/estimate/kling-video/v4.0/text-to-video") {
+        return jsonResponse({ type: "description", pricing_description: "Standard self-serve rates: 720p $0.1257/s; 1080p $0.1879/s; 4K $0.549/s." });
+      }
       throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
     });
     const res = await callWorker(worker, env, "/api/estimate", {
@@ -886,6 +889,16 @@ describe("usage analytics and price estimates", () => {
     assert.equal(soulId.status, 200);
     assert.equal(soulId.json.available, false);
     assert.match(soulId.json.reason, /not available for Soul ID/);
+
+    const pricingOnly = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "kling-video/v4.0/text-to-video", input: { prompt: "A red tram in rain" } },
+    });
+    assert.equal(pricingOnly.status, 200);
+    assert.equal(pricingOnly.json.available, false);
+    assert.equal(pricingOnly.json.type, "description");
+    assert.match(pricingOnly.json.pricingDescription, /720p \$0\.1257/);
+    assert.match(pricingOnly.json.reason, /pricing details/);
 
     const unavailable = await callWorker(worker, env, "/api/estimate", {
       method: "POST",

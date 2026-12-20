@@ -6002,3 +6002,37 @@ main,
     justify-content: center;
   }
 }
+
+/* Models whose /estimate response carries pricing descriptions instead of a numeric quote */
+.estimate-card {
+  flex-wrap: wrap;
+}
+
+.estimate-details {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.estimate-pricing {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 214, 160, 0.1);
+}
+
+.estimate-pricing summary {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--amber-soft);
+}
+
+.estimate-pricing p {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
