@@ -76,6 +76,32 @@
       </header>
 
       <main>
+        <!-- ACCOUNT USAGE BAR (visible on Create + Library) -->
+        <section class="account-bar card" id="account-bar" aria-label="Higgsfield account usage">
+          <button type="button" class="account-bar-main" id="account-open-btn" aria-label="Open account usage details">
+            <span class="account-bar-icon" data-icon="wallet"></span>
+            <span class="account-bar-copy">
+              <span class="account-bar-label">Higgsfield API spend · last 30 days</span>
+              <strong class="account-bar-value" id="usage-spend">—</strong>
+              <span class="account-bar-meta" id="usage-meta">Loading account usage…</span>
+            </span>
+          </button>
+          <div class="account-bar-actions">
+            <button type="button" class="ghost-btn compact" id="usage-details-btn">
+              <span data-icon="chart"></span><span class="hide-sm">Usage details</span>
+            </button>
+            <a
+              class="ghost-btn compact"
+              href="https://console.higgsfield.ai"
+              target="_blank"
+              rel="noreferrer"
+              title="View your prepaid balance in Higgsfield Console"
+            >
+              <span data-icon="external"></span><span class="hide-sm">Balance in Console</span>
+            </a>
+          </div>
+        </section>
+
         <!-- CREATE VIEW -->
         <section id="view-create" class="view" aria-labelledby="hero-title">
           <div class="hero">
@@ -153,6 +179,26 @@
                 <div id="special-sections"></div>
 
                 <div class="form-message hidden" id="form-message" role="alert"></div>
+
+                <div class="estimate-card" id="estimate-card" aria-live="polite" data-status="idle">
+                  <div class="estimate-main">
+                    <span class="estimate-icon" data-icon="receipt"></span>
+                    <div class="estimate-copy">
+                      <span class="estimate-label">Estimated cost for this generation</span>
+                      <strong class="estimate-value" id="estimate-value">—</strong>
+                      <span class="estimate-note" id="estimate-note">Complete the required fields to see a price estimate.</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="ghost-btn compact estimate-refresh"
+                    id="estimate-refresh-btn"
+                    title="Refresh price estimate"
+                    aria-label="Refresh price estimate"
+                  >
+                    <span data-icon="refresh"></span>
+                  </button>
+                </div>
 
                 <div class="form-footer">
                   <button type="submit" class="primary-btn" id="submit-btn">
@@ -272,6 +318,22 @@
           <button type="button" class="model-filter-btn" data-model-filter="video">Video <span id="count-video">80</span></button>
         </div>
         <div class="model-list" id="model-list"></div>
+      </div>
+    </dialog>
+
+    <!-- ACCOUNT USAGE DIALOG -->
+    <dialog id="usage-dialog" class="model-dialog usage-dialog" aria-labelledby="usage-dialog-title">
+      <div class="model-sheet usage-sheet">
+        <div class="model-sheet-head">
+          <div>
+            <h2 id="usage-dialog-title">Account usage</h2>
+            <p>Estimated API spend from Higgsfield usage analytics</p>
+          </div>
+          <button type="button" class="icon-close" id="usage-dialog-close" aria-label="Close account usage">
+            <span data-icon="x"></span>
+          </button>
+        </div>
+        <div class="usage-body" id="usage-body"></div>
       </div>
     </dialog>
 

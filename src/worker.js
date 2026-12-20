@@ -27,6 +27,7 @@ import {
   fetchRestylePresets,
   getApiKey,
   getRequestStatus,
+  hfRequest,
   HiggsfieldError,
   submitGeneration,
   verifyWebhookSignature,
@@ -207,6 +208,157 @@ function serializeAccessKey(row, auth) {
     status,
     current: Boolean(auth?.keyId && row.id === auth.keyId),
   };
+}
+
+let usageCache = null;
+
+function roundUsd(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 1e6) / 1e6;
+}
+
+async function handleUsage(env, url) {
+  if (!getApiKey(env)) {
+    return errorResponse(503, "Higgsfield API credentials are not configured.", { code: "missing_credentials" });
+  }
+  const daysRaw = Number(url.searchParams.get("days") || "30");
+  const days = Number.isInteger(daysRaw) && daysRaw >= 1 && daysRaw <= 31 ? daysRaw : 30;
+  const force = url.searchParams.get("refresh") === "1";
+  const now = Date.now();
+  if (!force && usageCache && usageCache.days === days && now - usageCache.at < 30_000) {
+    return jsonResponse(usageCache.data);
+  }
+  const startDate = new Date(now - days * 86_400_000);
+  const endDate = new Date(now);
+  const params = new URLSearchParams({
+    start: startDate.toISOString(),
+    end: endDate.toISOString(),
+    timeframe: "day",
+    limit: "100",
+  });
+  try {
+    const data = await hfRequest(env, "GET", `/models/usage?${params.toString()}`);
+    const series = Array.isArray(data?.time_series) ? data.time_series : [];
+    const byModelMap = new Map();
+    const points = [];
+    let spent = 0;
+    let generations = 0;
+    for (const bucket of series) {
+      let bucketCost = 0;
+      for (const item of bucket?.results || []) {
+        const cost = Number(item.cost) || 0;
+        const quantity = Number(item.quantity) || 0;
+        bucketCost += cost;
+        spent += cost;
+        generations += quantity;
+        const key = String(item.model || "unknown");
+        const entry =
+          byModelMap.get(key) || {
+            model: key,
+            label: getModel(key)?.label || key,
+            costUsd: 0,
+            generations: 0,
+            unit: item.unit || "generation",
+            currency: item.currency || "USD",
+          };
+        entry.costUsd += cost;
+        entry.generations += quantity;
+        byModelMap.set(key, entry);
+      }
+      if (bucket && bucket.bucket) {
+        points.push({ bucket: String(bucket.bucket), costUsd: roundUsd(bucketCost) });
+      }
+    }
+    const byModel = Array.from(byModelMap.values())
+      .map((entry) => ({
+        ...entry,
+        costUsd: roundUsd(entry.costUsd),
+        generations: Math.round(entry.generations * 1000) / 1000,
+      }))
+      .sort((a, b) => b.costUsd - a.costUsd);
+    points.sort((a, b) => a.bucket.localeCompare(b.bucket));
+    const totalGenerations = Math.round(generations * 1000) / 1000;
+    const payload = {
+      available: true,
+      days,
+      start: startDate.toISOString(),
+      end: endDate.toISOString(),
+      currency: "USD",
+      spentUsd: roundUsd(spent),
+      generations: totalGenerations,
+      averageUsd: totalGenerations > 0 ? roundUsd(spent / totalGenerations) : null,
+      byModel,
+      timeSeries: points,
+      fetchedAt: now,
+      source: "Higgsfield GET /models/usage",
+      balanceAvailable: false,
+      balanceNote:
+        "Higgsfield's API does not expose the remaining prepaid balance. Check Billing in Higgsfield Console.",
+    };
+    usageCache = { days, at: now, data: payload };
+    return jsonResponse(payload);
+  } catch (err) {
+    if (err instanceof HiggsfieldError) return hfErrorResponse(err);
+    throw err;
+  }
+}
+
+async function handleEstimate(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse(400, "Request body must be valid JSON.", { code: "invalid_json" });
+  }
+  if (!isPlainObject(body)) {
+    return errorResponse(400, "Request body must be a JSON object.", { code: "invalid_body" });
+  }
+  const model = getModel(body.model);
+  if (!model) return errorResponse(400, `Unknown model: ${String(body.model)}`, { field: "model" });
+  let input;
+  try {
+    input = validateModelInput(model.key, body.input ?? {});
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return errorResponse(400, err.message, { field: err.field, code: "validation_error" });
+    }
+    throw err;
+  }
+  if (model.feature === "custom-reference") {
+    return jsonResponse({
+      available: false,
+      reason: "Price estimates are not available for Soul ID character training.",
+    });
+  }
+  if (!getApiKey(env)) {
+    return errorResponse(503, "Higgsfield API credentials are not configured.", { code: "missing_credentials" });
+  }
+  try {
+    const data = await hfRequest(env, "POST", `/estimate/${model.endpointId}`, { body: input });
+    if (!data || data.usd === undefined || data.usd === null) {
+      return jsonResponse({
+        available: false,
+        reason: "Higgsfield did not return a USD estimate for this request.",
+      });
+    }
+    return jsonResponse({
+      available: true,
+      usd: String(data.usd),
+      credits: data.credits ?? null,
+      discount: data.discount ?? null,
+      type: data.type ?? "estimate",
+      currency: "USD",
+    });
+  } catch (err) {
+    if (err instanceof HiggsfieldError) {
+      if ([404, 405, 423, 501].includes(err.status)) {
+        return jsonResponse({ available: false, reason: err.message });
+      }
+      return hfErrorResponse(err);
+    }
+    throw err;
+  }
 }
 
 async function handleAdminKeys(request, env, url, auth, path) {
@@ -1132,6 +1284,16 @@ async function handleApi(request, env, ctx, url) {
       keyId: auth.keyId,
       kind: auth.kind,
     });
+  }
+
+  if (path === "/api/usage" && method === "GET") {
+    return await handleUsage(env, url);
+  }
+  if (path === "/api/estimate") {
+    if (method !== "POST") {
+      return errorResponse(405, "Method not allowed.", { code: "method_not_allowed" }, { Allow: "POST" });
+    }
+    return await handleEstimate(request, env);
   }
 
   if (path === "/api/admin/keys" || path.startsWith("/api/admin/keys/")) {

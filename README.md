@@ -52,6 +52,13 @@ Everything runs server-side on Cloudflare; the Higgsfield API key never reaches 
     **Animate** for generated images (loads them into Seedance 2.5 image-to-video).
   - Optional **webhook** path with Standard Webhooks signature verification, plus a **Cron Trigger**
     reconciler as the always-on fallback when no webhook secret is configured.
+  - **Account usage & per-generation price estimates**: a summary bar shows Higgsfield API spend over
+    the last 30 days from `GET /models/usage`; the usage dialog adds completed-generation count,
+    average cost, a daily spend chart and a spend-by-model breakdown. Higgsfield does not expose the
+    remaining prepaid balance through its public API, so the UI clearly links to Higgsfield Console
+    Billing for that. Each form also shows a live **Estimated cost** from
+    `POST /estimate/{model}` (debounced, cached, with refresh); incomplete forms show what is missing,
+    and Soul ID training reports that estimates are unavailable.
   - **Access-key login + admin key manager**: the key dialog has an explicit **Save key** button
     with a **Remember on this device** toggle (localStorage vs sessionStorage) and a **Forget saved
     key** action. `ADMIN_ACCESS_KEY` is a bootstrap admin key that can generate content *and* create
@@ -285,6 +292,8 @@ prefixes, expire optionally, and can be revoked instantly.
 | `GET /api/admin/keys` | **Admin only.** List generated keys (label, prefix, role, status, expiry, last used, creator) and bootstrap notes. Secrets/hashes are never returned. |
 | `POST /api/admin/keys` | **Admin only.** Body `{ label, role?: "member"\|"admin", expiresInDays?: 1–3650\|null }` → `201 { key, secret }`; `secret` is shown only in this response. |
 | `POST /api/admin/keys/:id/revoke` | **Admin only.** Revokes a generated key immediately (cannot revoke the key currently in use). |
+| `GET /api/usage?days=30&refresh=1` | Account usage analytics from Higgsfield `GET /models/usage`: total spend USD, completed generations, average cost, daily series and per-model breakdown. 30 s in-memory cache; `refresh=1` bypasses it. Includes `balanceAvailable: false` plus a note pointing to Console Billing. |
+| `POST /api/estimate` | Validates `{ model, input }` then proxies `POST /estimate/{model}`; returns `{ available: true, usd, credits, discount, type, currency }` or `{ available: false, reason }` (e.g. Soul ID training). Does not charge credits. |
 | `GET /api/models` | Full UI catalog: 109 workflows with prompt metadata, normalized field descriptors, notes and features. |
 | `GET /api/presets` | Proxied, paginated live Marketing Studio Ads preset catalog. |
 | `GET /api/presets?catalog=genjutsu-restyle` | Proxied live Genjutsu Restyle style catalog. |
@@ -325,6 +334,13 @@ From the Higgsfield docs read for this build:
 - **Soul ID character training** returns a character reference (`id`, `status`, `thumbnail_url`, …)
   rather than generated images; poll `GET /v1/custom-references/{id}` until `completed`, then pass
   its `id` as `custom_reference_id` to SOUL, SOUL V2 or SOUL Cinema.
+- **Price estimates** come from `POST /estimate/{model}` with the same JSON body as the generation
+  request. They are estimates, not fixed charges: the initial charge is reconciled against actual
+  usage on completion, and failed/NSFW/canceled requests are refunded.
+- **Remaining account balance** is not exposed by the Higgsfield public API (as of the docs and live
+  checks in Dec 2026). The app shows API spend analytics from `GET /models/usage` and links to
+  Higgsfield Console Billing for the real prepaid balance; usage analytics is not a billing record
+  and can lag behind the invoice.
 - Rate limits: concurrency-based on the account; queue full returns `429` with `Retry-After`
   (`account_queue_full`). The UI surfaces the retry hint and the Worker passes `Retry-After` through.
 - Other models have their own published pricing, credit costs and limits in the Higgsfield Console;
@@ -371,7 +387,7 @@ npm test
 node --test test/*.test.js
 ```
 
-63 tests cover:
+66 tests cover:
 
 - full 109-workflow catalog presence, UI field types, features and strict schema validation — including
   minimal valid input checks for every workflow;
@@ -381,6 +397,9 @@ node --test test/*.test.js
   requirements (images, videos, elements), integer element-ID lists, Flash 720p/20s limits, series
   amounts and image edit reference limits;
 - Higgsfield request/error mapping, preset pagination, Restyle presets and Soul ID lifecycle;
+- price estimates (`/api/estimate` proxy, USD response, validation errors, unavailable models/Soul
+  ID) and usage analytics (`/api/usage` aggregation, per-model breakdown, 30 s cache and refresh,
+  upstream failures, explicit `balanceAvailable: false`);
 - Standard Webhooks signing/verification (stale timestamps, tampered bodies, multiple signatures);
 - admin access keys: bootstrap admin, legacy member key, member/admin key creation, one-time secret
   delivery, SHA-256 storage, role gates (`403 admin_required`), expiry, self-revoke protection,
@@ -393,8 +412,9 @@ node --test test/*.test.js
 A separate jsdom smoke test (run during development) exercised the real front-end controller:
 boot, catalog dialog (109 entries, filters, search), model switching, form rendering for Seedance /
 Soul ID / Restyle / Kling / Kling 4.0 / Kling Image 4.0, exact payload submission, repeatable
-number-ID lists, preset loading, the Save-key/remember flow, admin key creation/copy/revoke, and
-member-role UI gating.
+number-ID lists, preset loading, the Save-key/remember flow, admin key creation/copy/revoke,
+member-role UI gating, account usage bar/dialog, and live price-estimate states (ready, incomplete,
+Soul ID unavailable).
 
 No live Higgsfield generations were executed during development (no `HF_API_KEY` available in that
 environment). Deploying and generating against your account is the final verification step.

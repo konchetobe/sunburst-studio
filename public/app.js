@@ -37,6 +37,9 @@ const ICONS = {
   music: stroke('<path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'),
   file: stroke('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/>'),
   info: stroke('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.2"/>'),
+  wallet: stroke('<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16.5 15h1.5"/><path d="M6 6V5a2 2 0 0 1 2-2h8"/>'),
+  chart: stroke('<path d="M4 20V11M10 20V5M16 20v-6M22 20H2"/>'),
+  receipt: stroke('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
 };
 
 function iconSvg(name) {
@@ -202,6 +205,36 @@ function newUid() {
   return crypto.randomUUID();
 }
 
+function formatUsd(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const decimals = n > 0 && n < 0.01 ? 4 : n < 100 ? 3 : 2;
+  let text = n.toFixed(decimals);
+  if (text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "");
+  if (!text.includes(".")) text += ".00";
+  else {
+    const frac = text.split(".")[1];
+    if (frac.length < 2) text += "0".repeat(2 - frac.length);
+  }
+  return `$${text}`;
+}
+
+function formatDayLabel(value) {
+  try {
+    return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  } catch {
+    return "";
+  }
+}
+
+function formatClock(timestamp) {
+  try {
+    return new Date(timestamp).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 // -------------------------------------------------------------------- state
 
 const state = {
@@ -257,9 +290,28 @@ const state = {
     revokingId: null,
   },
   modelDialog: { filter: "all", query: "" },
+  usage: {
+    loading: false,
+    loaded: false,
+    data: null,
+    error: null,
+    requestId: 0,
+  },
+  estimate: {
+    status: "idle",
+    signature: "",
+    usd: null,
+    credits: null,
+    discount: null,
+    message: "",
+    requestId: 0,
+  },
   toastTimers: new Map(),
   dialogMode: "unlock",
 };
+
+let estimateTimer = null;
+const estimateCache = new Map();
 
 function currentModel() {
   return state.modelsByKey[state.modelKey] || null;
@@ -380,6 +432,7 @@ function renderAuth() {
           ? `Member access key${state.auth?.label ? ` · ${state.auth.label}` : ""}`
           : "Studio access key";
   }
+  renderUsageBar();
 }
 
 async function loadAuth() {
@@ -699,12 +752,15 @@ function setModel(modelKey, { initial = false } = {}) {
   if (!initial && window.scrollY > 360) {
     $("#studio-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+  resetEstimate();
+  scheduleEstimate(650);
 }
 
 function openModelDialog() {
   const dialog = $("#model-dialog");
   if (!dialog || dialog.open) return;
   closeKeysDialog();
+  closeUsageDialog();
   state.modelDialog.query = "";
   state.modelDialog.filter = "all";
   const search = $("#model-search");
@@ -1412,6 +1468,7 @@ async function handleUrlUpload(name, file) {
     state.uploadingCount -= 1;
     refreshUrlPreview(name);
     updateSubmitState();
+    scheduleEstimate(900);
   }
 }
 
@@ -1445,6 +1502,7 @@ async function handleListUpload(name, uid, file) {
     state.uploadingCount -= 1;
     rerenderListField(name);
     updateSubmitState();
+    scheduleEstimate(900);
   }
 }
 
@@ -1777,6 +1835,7 @@ async function handleFilesForTarget(target, fileList) {
           state.uploadingCount -= 1;
           if (isMarketingFeature(currentModel())) renderSpecials(currentModel());
           updateSubmitState();
+          scheduleEstimate(900);
         }
       }),
     );
@@ -1806,6 +1865,7 @@ async function handleFilesForTarget(target, fileList) {
       state.uploadingCount -= 1;
       if (isMarketingFeature(currentModel())) renderSpecials(currentModel());
       updateSubmitState();
+      scheduleEstimate(900);
     }
   }
 }
@@ -2176,6 +2236,7 @@ function startPolling(jobId) {
           showToast(job.error || "Generation failed.", "error");
         }
         loadJobs({ silent: true });
+        if (job.status === "completed") loadUsage({ force: true });
         return;
       }
     } catch (err) {
@@ -2749,6 +2810,7 @@ function openKeyDialog(mode = "unlock", message = "") {
     return;
   }
   closeKeysDialog();
+  closeUsageDialog();
   state.dialogMode = mode;
   if (mode === "change") {
     $("#key-dialog-title").textContent = "Studio access key";
@@ -2822,6 +2884,7 @@ async function handleKeySubmit(event) {
   closeKeyDialog();
   renderHealth();
   renderAuth();
+  resetUsage();
   updateFormMessage();
   updateSubmitState();
   try {
@@ -2829,6 +2892,7 @@ async function handleKeySubmit(event) {
     await loadJobs({ silent: true });
     await restoreCurrentJob();
     updateSubmitState();
+    loadUsage();
   } catch (err) {
     if (err.status !== 401) showToast(err.message || "Key saved, but the studio failed to load.", "error");
     return;
@@ -2871,6 +2935,7 @@ function openKeysDialog() {
     return;
   }
   closeModelDialog();
+  closeUsageDialog();
   const dialog = $("#keys-dialog");
   if (!dialog) return;
   state.adminKeys.createError = null;
@@ -3095,6 +3160,397 @@ async function revokeAccessKey(id) {
   }
 }
 
+// ------------------------------------------------------- usage + estimates
+
+function renderUsageBar() {
+  const spend = $("#usage-spend");
+  const meta = $("#usage-meta");
+  const bar = $("#account-bar");
+  if (!spend || !meta) return;
+  const u = state.usage;
+  bar?.classList.remove("is-loading", "is-error");
+  if (!state.auth) {
+    spend.textContent = "—";
+    meta.textContent = "Unlock the studio to load account usage";
+    return;
+  }
+  if (!state.health?.configured) {
+    spend.textContent = "—";
+    meta.textContent = "Higgsfield credentials aren't configured on the server";
+    return;
+  }
+  if (u.loading && !u.data) {
+    bar?.classList.add("is-loading");
+    spend.textContent = "…";
+    meta.textContent = "Loading account usage…";
+    return;
+  }
+  if (u.error && !u.data) {
+    bar?.classList.add("is-error");
+    spend.textContent = "—";
+    meta.textContent = u.error;
+    return;
+  }
+  if (u.data) {
+    const generations = Number(u.data.generations) || 0;
+    spend.textContent = formatUsd(u.data.spentUsd);
+    meta.textContent = `${generations} completed generation${generations === 1 ? "" : "s"} · last ${u.data.days} days · balance in Console`;
+    return;
+  }
+  spend.textContent = "—";
+  meta.textContent = "Usage unavailable";
+}
+
+function usageStat(label, value, sub) {
+  return `
+    <div class="usage-stat">
+      <span class="usage-stat-label">${esc(label)}</span>
+      <strong>${esc(value)}</strong>
+      <small>${esc(sub)}</small>
+    </div>`;
+}
+
+function renderUsageDialog() {
+  const body = $("#usage-body");
+  if (!body) return;
+  const u = state.usage;
+  if (!state.auth) {
+    body.innerHTML = `
+      <div class="usage-empty">
+        <div class="empty-glyph">${iconSvg("wallet")}</div>
+        <h3>Unlock the studio</h3>
+        <p>Save your access key to view API usage analytics.</p>
+      </div>`;
+    return;
+  }
+  if (!state.health?.configured) {
+    body.innerHTML = `
+      <div class="usage-empty">
+        <div class="empty-glyph">${iconSvg("alert")}</div>
+        <h3>Usage unavailable</h3>
+        <p>Higgsfield credentials aren't configured on the server yet.</p>
+      </div>`;
+    return;
+  }
+  if (u.loading && !u.data) {
+    body.innerHTML = `<div class="usage-loading"><span class="spinner"></span> Loading account usage…</div>`;
+    return;
+  }
+  if (u.error && !u.data) {
+    body.innerHTML = `
+      <div class="usage-empty">
+        <div class="empty-glyph">${iconSvg("alert")}</div>
+        <h3>Couldn't load usage</h3>
+        <p>${esc(u.error)}</p>
+        <button type="button" class="ghost-btn" id="usage-retry-btn">Retry</button>
+      </div>`;
+    return;
+  }
+  if (!u.data) {
+    body.innerHTML = `<div class="usage-loading"><span class="spinner"></span> Loading account usage…</div>`;
+    return;
+  }
+  const d = u.data;
+  const points = Array.isArray(d.timeSeries) ? d.timeSeries : [];
+  const maxCost = Math.max(0, ...points.map((p) => Number(p.costUsd) || 0));
+  const bars = points
+    .map((p) => {
+      const cost = Number(p.costUsd) || 0;
+      const height = cost > 0 && maxCost > 0 ? Math.max(4, Math.round((cost / maxCost) * 100)) : 2;
+      return `<span class="usage-bar ${cost > 0 ? "has-cost" : ""}" style="height:${height}%" title="${esc(formatDayLabel(p.bucket))}: ${esc(formatUsd(cost))}"></span>`;
+    })
+    .join("");
+  const chart = points.length
+    ? `<div class="usage-chart">${bars}</div><div class="usage-chart-axis"><span>${esc(formatDayLabel(points[0].bucket))}</span><span>${points.length > 1 ? esc(formatDayLabel(points[points.length - 1].bucket)) : ""}</span></div>`
+    : `<div class="usage-chart-empty">No completed generations recorded in this period.</div>`;
+  const models = Array.isArray(d.byModel) ? d.byModel : [];
+  const maxModel = Math.max(0, ...models.map((m) => Number(m.costUsd) || 0));
+  const modelRows = models.length
+    ? models
+        .map((m) => {
+          const pct = maxModel > 0 ? Math.max(3, Math.round(((Number(m.costUsd) || 0) / maxModel) * 100)) : 0;
+          return `
+            <div class="usage-model-row">
+              <div class="usage-model-top"><strong>${esc(m.label || m.model)}</strong><span>${esc(formatUsd(m.costUsd))}</span></div>
+              <div class="usage-model-meta">${esc(String(m.generations ?? 0))} completed · ${esc(m.model)}</div>
+              <div class="usage-model-track"><span style="width:${pct}%"></span></div>
+            </div>`;
+        })
+        .join("")
+    : `<div class="usage-chart-empty">No model usage yet.</div>`;
+  body.innerHTML = `
+    <div class="usage-notice">
+      <div class="usage-notice-icon">${iconSvg("info")}</div>
+      <div>
+        <strong>Remaining balance isn't exposed by the Higgsfield API</strong>
+        <p>${esc(d.balanceNote || "Check Higgsfield Console Billing for your prepaid balance.")} Spend below comes from <code>GET /models/usage</code>.</p>
+      </div>
+      <a class="ghost-btn compact" href="https://console.higgsfield.ai" target="_blank" rel="noreferrer">${iconSvg("external")} Console billing</a>
+    </div>
+    <div class="usage-toolbar">
+      <span>Last ${esc(String(d.days))} days · updated ${esc(formatClock(d.fetchedAt || Date.now()))}</span>
+      <button type="button" class="ghost-btn compact" id="usage-refresh-inline" ${u.loading ? "disabled" : ""}>
+        ${iconSvg("refresh")} ${u.loading ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+    <div class="usage-stats">
+      ${usageStat("Spent", formatUsd(d.spentUsd), `Last ${d.days} days`)}
+      ${usageStat("Completed generations", String(d.generations ?? 0), "Only completed requests are counted")}
+      ${usageStat("Avg / generation", d.averageUsd != null ? formatUsd(d.averageUsd) : "—", "Across completed requests")}
+      ${usageStat("Models used", String(models.length), "With recorded usage")}
+    </div>
+    <div class="usage-section">
+      <h3>Daily spend</h3>
+      ${chart}
+    </div>
+    <div class="usage-section">
+      <h3>Spend by model</h3>
+      <div class="usage-models">${modelRows}</div>
+    </div>
+    <p class="usage-footnote">Usage analytics is not a billing record; data can lag and totals may differ from your invoice. Failed, NSFW, and canceled requests are excluded.</p>`;
+  applyStaticIcons(body);
+}
+
+function openUsageDialog() {
+  const dialog = $("#usage-dialog");
+  if (!dialog || dialog.open) return;
+  closeModelDialog();
+  closeKeysDialog();
+  renderUsageDialog();
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  const data = state.usage.data;
+  if (!state.usage.loading && (!data || Date.now() - (data.fetchedAt || 0) > 30_000)) {
+    loadUsage({ force: true });
+  }
+}
+
+function closeUsageDialog() {
+  const dialog = $("#usage-dialog");
+  if (!dialog) return;
+  if (dialog.open) dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+async function loadUsage({ force = false } = {}) {
+  if (!state.auth) {
+    renderUsageBar();
+    return;
+  }
+  if (state.usage.loading) return;
+  if (!state.health?.configured) {
+    renderUsageBar();
+    renderUsageDialog();
+    return;
+  }
+  const requestId = state.usage.requestId + 1;
+  state.usage.requestId = requestId;
+  state.usage.loading = true;
+  if (!state.usage.data) state.usage.error = null;
+  renderUsageBar();
+  if ($("#usage-dialog")?.open) renderUsageDialog();
+  try {
+    const data = await api(`/api/usage?days=30${force ? "&refresh=1" : ""}`);
+    if (requestId !== state.usage.requestId) return;
+    state.usage.data = data;
+    state.usage.loaded = true;
+    state.usage.error = null;
+  } catch (err) {
+    if (requestId !== state.usage.requestId) return;
+    if (err.status === 401) return;
+    state.usage.error = err.message || "Could not load account usage.";
+  } finally {
+    if (requestId === state.usage.requestId) {
+      state.usage.loading = false;
+      renderUsageBar();
+      if ($("#usage-dialog")?.open) renderUsageDialog();
+    }
+  }
+}
+
+function resetUsage() {
+  state.usage.requestId += 1;
+  state.usage.loading = false;
+  state.usage.loaded = false;
+  state.usage.data = null;
+  state.usage.error = null;
+  renderUsageBar();
+}
+
+function renderEstimate() {
+  const card = $("#estimate-card");
+  const valueEl = $("#estimate-value");
+  const noteEl = $("#estimate-note");
+  const btn = $("#estimate-refresh-btn");
+  if (!card || !valueEl || !noteEl) return;
+  const est = state.estimate;
+  card.dataset.status = est.status;
+  card.classList.toggle("is-loading", est.status === "loading");
+  if (btn) {
+    btn.disabled = est.status === "loading" || state.submitting;
+    btn.classList.toggle("is-loading", est.status === "loading");
+  }
+  switch (est.status) {
+    case "loading":
+      valueEl.textContent = "…";
+      noteEl.textContent = "Checking price with Higgsfield…";
+      break;
+    case "ready":
+      valueEl.textContent = formatUsd(est.usd);
+      noteEl.textContent =
+        "Estimate only — final cost uses actual usage and is reconciled on completion. Failed, blocked or canceled requests aren't charged.";
+      break;
+    case "unavailable":
+      valueEl.textContent = "Not available";
+      noteEl.textContent = shortDesc(est.message || "Price estimate is not available for this workflow.", 160);
+      break;
+    case "error":
+      valueEl.textContent = "—";
+      noteEl.textContent = shortDesc(est.message || "Could not calculate an estimate.", 160);
+      break;
+    case "incomplete":
+      valueEl.textContent = "—";
+      noteEl.textContent = shortDesc(est.message || "Complete the required fields to see a price estimate.", 160);
+      break;
+    default:
+      valueEl.textContent = "—";
+      noteEl.textContent = !isHealthReady()
+        ? "Higgsfield credentials aren't configured on the server."
+        : "Complete the required fields to see a price estimate.";
+  }
+}
+
+function resetEstimate() {
+  if (estimateTimer) {
+    clearTimeout(estimateTimer);
+    estimateTimer = null;
+  }
+  state.estimate = {
+    status: "idle",
+    signature: "",
+    usd: null,
+    credits: null,
+    discount: null,
+    message: "",
+    requestId: state.estimate.requestId + 1,
+  };
+  renderEstimate();
+}
+
+function scheduleEstimate(delay = 800) {
+  if (estimateTimer) clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(() => {
+    estimateTimer = null;
+    runEstimate();
+  }, delay);
+}
+
+async function runEstimate({ force = false } = {}) {
+  const model = currentModel();
+  if (!model || state.submitting) return;
+  if (!isHealthReady()) {
+    state.estimate = {
+      status: "idle",
+      signature: "",
+      usd: null,
+      credits: null,
+      discount: null,
+      message: "",
+      requestId: state.estimate.requestId + 1,
+    };
+    renderEstimate();
+    return;
+  }
+  let input;
+  try {
+    input = buildInputForSubmit(model);
+  } catch (err) {
+    state.estimate = {
+      status: "incomplete",
+      signature: "",
+      usd: null,
+      credits: null,
+      discount: null,
+      message: err.message || "Complete the required fields to see a price estimate.",
+      requestId: state.estimate.requestId + 1,
+    };
+    renderEstimate();
+    return;
+  }
+  const signature = `${model.key}::${JSON.stringify(input)}`;
+  if (!force) {
+    if (
+      state.estimate.signature === signature &&
+      ["loading", "ready", "unavailable"].includes(state.estimate.status)
+    ) {
+      return;
+    }
+    const cached = estimateCache.get(signature);
+    if (cached) {
+      state.estimate = { ...cached, signature, requestId: state.estimate.requestId + 1 };
+      renderEstimate();
+      return;
+    }
+  }
+  const requestId = state.estimate.requestId + 1;
+  state.estimate = {
+    status: "loading",
+    signature,
+    usd: null,
+    credits: null,
+    discount: null,
+    message: "",
+    requestId,
+  };
+  renderEstimate();
+  try {
+    const data = await api("/api/estimate", {
+      method: "POST",
+      body: { model: model.key, input },
+    });
+    if (requestId !== state.estimate.requestId) return;
+    let next;
+    if (data.available === false) {
+      next = {
+        status: "unavailable",
+        signature,
+        usd: null,
+        credits: null,
+        discount: null,
+        message: data.reason || "Price estimate is not available for this workflow.",
+        requestId,
+      };
+    } else {
+      next = {
+        status: "ready",
+        signature,
+        usd: data.usd,
+        credits: data.credits ?? null,
+        discount: data.discount ?? null,
+        message: "",
+        requestId,
+      };
+    }
+    if (estimateCache.size > 120) estimateCache.clear();
+    estimateCache.set(signature, { ...next });
+    state.estimate = next;
+    renderEstimate();
+  } catch (err) {
+    if (requestId !== state.estimate.requestId) return;
+    if (err.status === 401) return;
+    state.estimate = {
+      status: "error",
+      signature,
+      usd: null,
+      credits: null,
+      discount: null,
+      message: err.message || "Could not calculate an estimate.",
+      requestId,
+    };
+    renderEstimate();
+  }
+}
+
 // ------------------------------------------------------------------- events
 
 function findField(name) {
@@ -3198,6 +3654,30 @@ function bindEvents() {
   });
 
   $("#studio-form").addEventListener("submit", handleSubmit);
+  $("#studio-form").addEventListener("input", (event) => {
+    if (event.target.closest("#estimate-card")) return;
+    scheduleEstimate();
+  });
+  $("#studio-form").addEventListener("change", () => scheduleEstimate());
+  $("#studio-form").addEventListener("click", (event) => {
+    if (event.target.closest("#submit-btn, #estimate-refresh-btn")) return;
+    scheduleEstimate(900);
+  });
+  $("#estimate-refresh-btn").addEventListener("click", () => {
+    if (state.estimate.status === "loading") return;
+    runEstimate({ force: true });
+  });
+
+  // account usage bar + dialog
+  $("#account-open-btn").addEventListener("click", openUsageDialog);
+  $("#usage-details-btn").addEventListener("click", openUsageDialog);
+  $("#usage-dialog-close").addEventListener("click", closeUsageDialog);
+  $("#usage-dialog").addEventListener("click", (event) => {
+    if (event.target === $("#usage-dialog")) closeUsageDialog();
+  });
+  $("#usage-body").addEventListener("click", (event) => {
+    if (event.target.closest("#usage-refresh-inline, #usage-retry-btn")) loadUsage({ force: true });
+  });
 
   // generic dynamic controls (delegated)
   const controls = $("#dynamic-controls");
@@ -3619,6 +4099,7 @@ async function boot() {
     await loadCatalog();
     await loadJobs();
     await restoreCurrentJob();
+    if (state.auth) loadUsage();
   } catch (err) {
     if (err.status !== 401) {
       showToast(err.message || "Could not load the studio.", "error");
@@ -3626,6 +4107,8 @@ async function boot() {
   }
   setInterval(updateElapsed, 1000);
   updateSubmitState();
+  renderEstimate();
+  renderUsageBar();
 }
 
 boot();

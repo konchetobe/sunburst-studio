@@ -841,6 +841,164 @@ describe("video jobs and cancellation", () => {
   });
 });
 
+describe("usage analytics and price estimates", () => {
+  it("proxies /estimate, returns USD estimates, and handles special workflows", async () => {
+    const env = makeEnv();
+    let estimateCall = null;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      if (call.method === "POST" && url.pathname === "/estimate/higgsfield-ai/soul/v2/standard") {
+        estimateCall = call;
+        return jsonResponse({ type: "estimate", credits: "0.050", usd: "0.004", discount: null });
+      }
+      if (call.method === "POST" && url.pathname === "/estimate/marketing-studio/image/sunburst") {
+        return jsonResponse({ detail: "Model is not available for this account" }, 404);
+      }
+      if (call.method === "POST" && url.pathname === "/estimate/higgsfield-ai/soul/cinema") {
+        return jsonResponse({ detail: [{ loc: ["body", "prompt"], msg: "Field required" }] }, 422);
+      }
+      throw new Error(`Unexpected fetch ${call.method} ${call.url}`);
+    });
+    const res = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "higgsfield-ai/soul/v2/standard", input: { prompt: "Editorial portrait in soft daylight" } },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json, {
+      available: true,
+      usd: "0.004",
+      credits: "0.050",
+      discount: null,
+      type: "estimate",
+      currency: "USD",
+    });
+    assert.equal(estimateCall.headers.get("authorization"), "Key key-id:key-secret");
+    assert.equal(estimateCall.body.prompt, "Editorial portrait in soft daylight");
+    assert.equal("prompt" in estimateCall.body, true);
+
+    const soulId = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: {
+        model: "soul-id/create-character",
+        input: { name: "x", input_images: [{ type: "image_url", image_url: "https://example.com/a.jpg" }] },
+      },
+    });
+    assert.equal(soulId.status, 200);
+    assert.equal(soulId.json.available, false);
+    assert.match(soulId.json.reason, /not available for Soul ID/);
+
+    const unavailable = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "marketing-studio/image/sunburst", input: { prompt: "hi" } },
+    });
+    assert.equal(unavailable.status, 200);
+    assert.equal(unavailable.json.available, false);
+    assert.match(unavailable.json.reason, /not available/);
+
+    const rejected = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "higgsfield-ai/soul/cinema", input: { prompt: "hi" } },
+    });
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.json.error, /Field required/);
+
+    const invalid = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "higgsfield-ai/soul/v2/standard", input: {} },
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.json.field, "prompt");
+
+    const unknown = await callWorker(worker, env, "/api/estimate", {
+      method: "POST",
+      body: { model: "nope", input: { prompt: "hi" } },
+    });
+    assert.equal(unknown.status, 400);
+    assert.equal(unknown.json.field, "model");
+
+    const wrongMethod = await callWorker(worker, env, "/api/estimate");
+    assert.equal(wrongMethod.status, 405);
+  });
+
+  it("aggregates /models/usage analytics, caches briefly, and states balance is unavailable", async () => {
+    const env = makeEnv();
+    let usageCalls = 0;
+    activeMock = installFetch(async (call) => {
+      const url = new URL(call.url);
+      assert.equal(call.method, "GET");
+      assert.equal(url.pathname, "/models/usage");
+      assert.equal(url.searchParams.get("timeframe"), "day");
+      assert.equal(url.searchParams.get("limit"), "100");
+      assert.ok(url.searchParams.get("start"));
+      assert.ok(url.searchParams.get("end"));
+      assert.equal(call.headers.get("authorization"), "Key key-id:key-secret");
+      usageCalls += 1;
+      return jsonResponse({
+        time_series: [
+          {
+            bucket: "2026-12-19T00:00:00Z",
+            results: [
+              { model: "higgsfield-ai/soul/v2/standard", unit: "generation", quantity: "2", unit_price: "0.0940", cost: "0.1880", currency: "USD" },
+              { model: "marketing-studio/image/sunburst", unit: "generation", quantity: "1", unit_price: "0.0162", cost: "0.0162", currency: "USD" },
+            ],
+          },
+          {
+            bucket: "2026-12-20T00:00:00Z",
+            results: [
+              { model: "higgsfield-ai/soul/v2/standard", unit: "generation", quantity: "1", unit_price: "0.0940", cost: "0.0940", currency: "USD" },
+            ],
+          },
+        ],
+        total: 2,
+        page: 1,
+        limit: 50,
+      });
+    });
+
+    const res = await callWorker(worker, env, "/api/usage?days=30&refresh=1");
+    assert.equal(res.status, 200);
+    assert.equal(res.json.available, true);
+    assert.equal(res.json.days, 30);
+    assert.equal(res.json.spentUsd, 0.2982);
+    assert.equal(res.json.generations, 4);
+    assert.equal(res.json.averageUsd, 0.07455);
+    assert.equal(res.json.byModel.length, 2);
+    assert.equal(res.json.byModel[0].model, "higgsfield-ai/soul/v2/standard");
+    assert.equal(res.json.byModel[0].label, "SOUL V2 · Text to image");
+    assert.equal(res.json.byModel[0].costUsd, 0.282);
+    assert.equal(res.json.byModel[0].generations, 3);
+    assert.equal(res.json.byModel[1].costUsd, 0.0162);
+    assert.equal(res.json.timeSeries.length, 2);
+    assert.equal(res.json.timeSeries[0].costUsd, 0.2042);
+    assert.equal(res.json.timeSeries[1].costUsd, 0.094);
+    assert.equal(res.json.balanceAvailable, false);
+    assert.match(res.json.balanceNote, /does not expose/);
+    assert.equal(usageCalls, 1);
+
+    // Second call uses the 30 s cache; refresh=1 forces an upstream call.
+    const cached = await callWorker(worker, env, "/api/usage?days=30");
+    assert.equal(cached.status, 200);
+    assert.equal(cached.json.spentUsd, 0.2982);
+    assert.equal(usageCalls, 1);
+    const forced = await callWorker(worker, env, "/api/usage?days=30&refresh=1");
+    assert.equal(forced.status, 200);
+    assert.equal(usageCalls, 2);
+  });
+
+  it("maps upstream usage failures and missing credentials", async () => {
+    const env = makeEnv();
+    activeMock = installFetch(async () => jsonResponse({ detail: "Internal error" }, 500));
+    const res = await callWorker(worker, env, "/api/usage?days=30&refresh=1");
+    assert.equal(res.status, 502);
+    activeMock.restore();
+    activeMock = null;
+    const missing = makeEnv({ HF_API_KEY: undefined });
+    const noKey = await callWorker(worker, missing, "/api/usage?days=30&refresh=1");
+    assert.equal(noKey.status, 503);
+    assert.equal(noKey.json.code, "missing_credentials");
+  });
+});
+
 describe("Soul ID and Restyle special workflows", () => {
   it("proxies the Genjutsu Restyle style catalog", async () => {
     const env = makeEnv();

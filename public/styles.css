@@ -5425,3 +5425,580 @@ main,
     font-size: 16px;
   }
 }
+
+/* ==========================================================================
+   Account usage bar, usage dialog, per-generation price estimate
+   ========================================================================== */
+
+.account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 12px 16px;
+  border-radius: 18px;
+}
+
+.account-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account-bar-main:hover .account-bar-label {
+  color: var(--amber-soft);
+}
+
+.account-bar-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: rgba(255, 179, 71, 0.12);
+  border: 1px solid rgba(255, 196, 120, 0.2);
+  color: var(--amber-soft);
+  font-size: 18px;
+}
+
+.account-bar-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.account-bar-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.account-bar-label {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color 0.2s;
+}
+
+.account-bar-value {
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.account-bar-meta {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.account-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.account-bar-actions .ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+
+.account-bar-actions .ghost-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.account-bar.is-loading .account-bar-value {
+  opacity: 0.5;
+}
+
+.account-bar.is-error .account-bar-meta {
+  color: #ffc1bc;
+}
+
+.estimate-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 15px;
+  background: rgba(9, 7, 5, 0.36);
+  border: 1px solid rgba(255, 214, 160, 0.12);
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.estimate-card[data-status="ready"] {
+  border-color: rgba(255, 196, 120, 0.28);
+  background: linear-gradient(135deg, rgba(255, 179, 71, 0.08), rgba(255, 106, 61, 0.03));
+}
+
+.estimate-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.estimate-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(255, 179, 71, 0.1);
+  color: var(--amber-soft);
+  font-size: 17px;
+}
+
+.estimate-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.estimate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.estimate-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.estimate-value {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.estimate-card[data-status="ready"] .estimate-value {
+  color: var(--amber-soft);
+}
+
+.estimate-note {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+
+.estimate-refresh {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.estimate-refresh.is-loading svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.usage-dialog {
+  width: min(720px, calc(100vw - 32px));
+  height: min(800px, 90dvh);
+}
+
+.usage-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.usage-notice {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 11px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: rgba(255, 179, 71, 0.06);
+  border: 1px solid rgba(255, 196, 120, 0.18);
+}
+
+.usage-notice-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: rgba(255, 179, 71, 0.12);
+  color: var(--amber-soft);
+  font-size: 16px;
+}
+
+.usage-notice > div:nth-child(2) {
+  flex: 1;
+  min-width: 180px;
+}
+
+.usage-notice strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.usage-notice p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.usage-notice code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--amber-soft);
+}
+
+.usage-notice .ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+
+.usage-notice .ghost-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.usage-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.usage-toolbar .ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.usage-toolbar svg {
+  width: 13px;
+  height: 13px;
+}
+
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.usage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 214, 160, 0.1);
+}
+
+.usage-stat-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.usage-stat strong {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.usage-stat small {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+
+.usage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.usage-section h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.usage-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+  padding: 10px 12px 8px;
+  border-radius: 13px;
+  background: rgba(9, 7, 5, 0.4);
+  border: 1px solid rgba(255, 214, 160, 0.09);
+}
+
+.usage-bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 4px 4px 2px 2px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.usage-bar.has-cost {
+  background: linear-gradient(180deg, #ffd486, #ff7a3d);
+}
+
+.usage-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 3px;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.usage-chart-empty {
+  padding: 16px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed rgba(255, 214, 160, 0.12);
+  font-size: 12px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.usage-models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.usage-model-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 214, 160, 0.08);
+}
+
+.usage-model-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.usage-model-top strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.usage-model-top span {
+  flex: 0 0 auto;
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--amber-soft);
+}
+
+.usage-model-meta {
+  font-size: 10.5px;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+
+.usage-model-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.usage-model-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffd486, #ff7a3d);
+}
+
+.usage-footnote {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--faint);
+}
+
+.usage-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.usage-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 36px 16px;
+}
+
+.usage-empty h3 {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 500;
+}
+
+.usage-empty p {
+  margin: 0 0 10px;
+  max-width: 340px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+@media (max-width: 780px) {
+  .account-bar {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 16px;
+  }
+  .account-bar-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+  }
+  .account-bar-copy {
+    gap: 1px 8px;
+  }
+  .account-bar-label {
+    flex-basis: 100%;
+    font-size: 9.5px;
+  }
+  .account-bar-value {
+    font-size: 19px;
+  }
+  .account-bar-meta {
+    font-size: 10.5px;
+  }
+  .account-bar-actions {
+    gap: 5px;
+  }
+  .account-bar-actions .ghost-btn {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0 9px;
+    justify-content: center;
+  }
+  .estimate-card {
+    gap: 8px;
+    padding: 11px 12px;
+    border-radius: 14px;
+  }
+  .estimate-icon {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+  .estimate-value {
+    font-size: 20px;
+  }
+  .estimate-note {
+    font-size: 10.5px;
+  }
+  .estimate-refresh {
+    width: 38px;
+    height: 38px;
+  }
+  .usage-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    height: 92dvh;
+    max-height: 92dvh;
+    margin: auto 0 0;
+  }
+  .usage-sheet {
+    border-radius: 22px 22px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .usage-body {
+    gap: 12px;
+    padding: 2px 16px calc(20px + env(safe-area-inset-bottom));
+  }
+  .usage-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-stat strong {
+    font-size: 18px;
+  }
+  .usage-chart {
+    height: 82px;
+    gap: 2px;
+    padding: 8px 9px 6px;
+  }
+  .usage-notice .ghost-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+}
